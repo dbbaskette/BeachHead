@@ -355,6 +355,7 @@ export default function BunkerGame({
         scene.current = view;
         await view.ready;
         if (cancelled) return;
+        view.prewarm(battle.current);
         redraw();
         setLoaded(true);
       })

@@ -18,6 +18,10 @@ export function makeCoastalAtmosphere(art: AirArt) {
   const surf = new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
+    // Pulled toward the eye so the foam never z-fights the water it lies on.
+    polygonOffset: true,
+    polygonOffsetFactor: -4,
+    polygonOffsetUnits: -8,
     uniforms: { time },
     vertexShader: `varying vec3 coast; varying float distanceToEye;
       void main(){coast=position;vec4 view=modelViewMatrix*vec4(position,1.);distanceToEye=length(view.xyz);gl_Position=projectionMatrix*view;}`,

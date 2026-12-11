@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as T from 'three';
 import { batchBunkerScenery } from './static-batches';
-import { BunkerMobileLights } from './mobile-lights';
+import { BunkerMobileLights, shadowing } from './mobile-lights';
 
 void test('batching preserves world placement and leaves doors, hidden parts and transparent surfaces independent', () => {
   const scene = new T.Scene(),
@@ -160,8 +160,8 @@ void test('desktop light pool scales to 6 spots + 4 points with sticky shadows, 
   );
 
   for (let s = 0; s < 12; s++) pool.update(new T.Vector3(0, 1, 0), 0.05);
-  const shadowSlots = visibleSpots().filter((s) => s.castShadow);
-  assert.equal(shadowSlots.length, 2);
+  const casting = visibleSpots().filter((s) => s.castShadow);
+  assert.equal(visibleSpots().filter(shadowing).length, 2);
 
   // Moving slightly so #0 (-0) and #1 (-5) swap distance order keeps both in their sticky slots.
   const prevZeroPos = visibleSpots()[0].position.z;
@@ -173,8 +173,14 @@ void test('desktop light pool scales to 6 spots + 4 points with sticky shadows, 
   // Moving outside shadowRange disables spot shadow casting completely.
   pool.update(new T.Vector3(0, 1, -130), 0.05);
   assert.equal(
-    visibleSpots().filter((s) => s.castShadow).length,
+    visibleSpots().filter(shadowing).length,
     0,
-    'out-of-range lights stop casting shadows',
+    'out-of-range lights stop drawing shadows',
   );
+  assert.deepEqual(
+    visibleSpots().filter((s) => s.castShadow),
+    casting,
+    'but the shadow-casting light set never changes, so no material recompiles',
+  );
+  assert.equal(visibleSpots().length, 6);
 });

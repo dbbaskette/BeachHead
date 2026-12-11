@@ -53,8 +53,50 @@ export function bombLock(targets: AirTarget[], impact: Vec3, seconds = 0) {
   }
   return found;
 }
-export function bombSolution(f: Aircraft, rack: number) {
-  return { origin: hardpoint(f, RACKS[rack % 2]), velocity: { ...f.velocity } };
+/** Bombs can be thrown at the sight while it is inside this box ahead of the aircraft. */
+export const TOSS_NEAR = 80;
+export const TOSS_FAR = 560;
+export const TOSS_SIDE = 150;
+/**
+ * Where a bomb released now is thrown: the pointed sight, held inside the toss
+ * envelope, or a locked target's position when the bomb arrives. Null without a sight.
+ */
+export function bombAim(b: AirBattle): Vec3 | null {
+  const f = b.aircraft;
+  if (!f.aim) return null;
+  const dir = b.pass === 1 ? -1 : 1,
+    fall = (y: number) =>
+      Math.sqrt((2 * Math.max(4, f.position.y - y)) / GRAVITY);
+  let point = f.aim;
+  const locked =
+    f.locked === null ? null : b.targets.find((t) => t.id === f.locked);
+  if (locked) {
+    const top = locked.position.y + locked.half.y,
+      at = targetFuture(locked, fall(top));
+    point = { x: at.x, y: at.y + locked.half.y, z: at.z };
+  }
+  const ahead = (f.position.z - point.z) * dir,
+    side = (point.x - f.position.x) * dir;
+  if (ahead >= TOSS_NEAR && ahead <= TOSS_FAR && Math.abs(side) <= TOSS_SIDE)
+    return point;
+  const x =
+      f.position.x + Math.max(-TOSS_SIDE, Math.min(TOSS_SIDE, side)) * dir,
+    z = f.position.z - Math.max(TOSS_NEAR, Math.min(TOSS_FAR, ahead)) * dir;
+  return { x, y: terrainHeight(x, z), z };
+}
+/** A release that inherits the aircraft's motion, or one thrown to land on `toward`. */
+export function bombSolution(f: Aircraft, rack: number, toward?: Vec3 | null) {
+  const origin = hardpoint(f, RACKS[rack % 2]);
+  if (!toward) return { origin, velocity: { ...f.velocity } };
+  const seconds = Math.sqrt((2 * Math.max(4, origin.y - toward.y)) / GRAVITY);
+  return {
+    origin,
+    velocity: {
+      x: (toward.x - origin.x) / seconds,
+      y: 0,
+      z: (toward.z - origin.z) / seconds,
+    },
+  };
 }
 export function projectilePoint(
   p: Pick<Projectile, 'origin' | 'velocity'>,
@@ -183,7 +225,7 @@ export function releaseBomb(b: AirBattle) {
   )
     return null;
   const rack = b.released % 2,
-    solution = bombSolution(b.aircraft, rack);
+    solution = bombSolution(b.aircraft, rack, bombAim(b));
   const p: Projectile = {
     ...solution,
     position: { ...solution.origin },

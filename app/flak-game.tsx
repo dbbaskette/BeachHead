@@ -35,9 +35,11 @@ import {
   FUSE,
   GRAVITY,
   MAGAZINE,
+  DIVE_WARNING,
   PIVOT,
-  RAIDS,
   RELOAD,
+  REPAIR,
+  SORTIES,
   TOUCH_FUSE,
   type FlakEvent,
   type FlakState,
@@ -55,7 +57,16 @@ import {
 } from '@/lib/flak/scene';
 
 const BEST_KEY = 'beach-head:flak-best';
-const CUE_NAMES = ['bomber', 'transport', 'fighter', 'bomb', 'trooper'];
+const CUE_NAMES = [
+  'bomber',
+  'transport',
+  'fighter',
+  'bomb',
+  'trooper',
+  'raider',
+  'diver',
+];
+const PIP_NAMES = ['plane', 'bomb', 'diver'];
 const TARGET_NAMES = {
   bomber: 'Bomber down',
   transport: 'Transport down',
@@ -74,6 +85,14 @@ const snapshot = (s: FlakState) => ({
   score: s.score,
   streak: s.streak,
   bombs: s.bombs.length,
+  divers: s.planes.reduce(
+    (n, p) => n + (p.mode === 'dive' && p.health > 0 ? 1 : 0),
+    0,
+  ),
+  ashore: s.troops.reduce(
+    (n, t) => n + (t.state === 'ground' && t.health > 0 ? 1 : 0),
+    0,
+  ),
 });
 type Feed = { id: number; text: string; detail: string; tone: string };
 type Banner = { id: number; title: string; detail: string };
@@ -84,6 +103,7 @@ const debrief = (s: FlakState, best: number) => ({
   kills: { ...s.kills },
   stopped: s.stopped,
   landed: s.landed,
+  assaults: s.assaults,
   bombsStopped: s.bombsStopped,
   fired: s.fired,
   bestStreak: s.bestStreak,
@@ -217,6 +237,8 @@ export default function FlakGame({
       publishClock = 0,
       engineClock = 0,
       strafed = -10,
+      landedAt = -10,
+      groundAt = -10,
       keyAge = 0,
       ownedLock = false;
     const hover = { x: -1, y: -1, inside: false };
@@ -400,12 +422,31 @@ export default function FlakGame({
             announce('Bomb hit the battery', `−${Math.round(e.value)}%`, 'bad');
           }
         } else if (e.kind === 'landing') {
-          sound?.play('thud', { pan: panOf(e.at), distance: 0.2 });
+          sound?.play('thud', {
+            pan: panOf(e.at),
+            distance: Math.min(0.8, rangeOf(e.at) / 260),
+          });
+          if (battle.current.time - landedAt > 6) {
+            landedAt = battle.current.time;
+            announce('Paratroopers down', 'Making for the battery', 'warn');
+          }
+        } else if (e.kind === 'assault') {
+          sound?.play('boom', { pan: panOf(e.at) * 0.6, distance: 0.08 });
           hurt(e.value ?? 0);
-          announce('Paratrooper landed', `−${e.value ?? 0}%`, 'bad');
-        } else if (e.kind === 'escape') {
-          hurt(e.value ?? 0);
-          announce('Transport got through', `−${e.value ?? 0}%`, 'bad');
+          announce('Battery assaulted', `−${e.value ?? 0}%`, 'bad');
+        } else if (e.kind === 'dive') {
+          // The alarm, the red edge cue and the howl carry this one.
+          sound?.dive(DIVE_WARNING + 1.2, panOf(e.at));
+        } else if (e.kind === 'ground') {
+          if (battle.current.time - groundAt > 0.16) {
+            groundAt = battle.current.time;
+            sound?.play(e.value ? 'splash' : 'thud', {
+              pan: panOf(e.at),
+              distance: Math.min(0.9, 0.35 + rangeOf(e.at) / 700),
+              gain: 0.45,
+              rate: 1.5,
+            });
+          }
         } else if (e.kind === 'strafe') {
           sound?.play('gun', {
             pan: panOf(e.at),
@@ -439,8 +480,10 @@ export default function FlakGame({
             title: `Raid ${raid} of 3`,
             detail:
               raid === 1
-                ? 'Aircraft inbound from the sea'
-                : 'Battery patched +10% · More aircraft inbound',
+                ? 'Transports and bombers inbound from the sea'
+                : raid === 2
+                  ? `Battery patched +${REPAIR}% · Bombers with fighter escort`
+                  : `Battery patched +${REPAIR}% · Everything they have`,
           });
         }
       }
@@ -488,7 +531,7 @@ export default function FlakGame({
         if (el.dataset.s !== state) el.dataset.s = state;
         if (state === '0') continue;
         el.style.transform = `translate3d(${sight.pips[o].toFixed(1)}px,${sight.pips[o + 1].toFixed(1)}px,0)`;
-        const kind = sight.pips[o + 3] ? 'bomb' : 'plane';
+        const kind = PIP_NAMES[sight.pips[o + 3]];
         if (el.dataset.k !== kind) el.dataset.k = kind;
       }
       for (let i = 0; i < CUE_SLOTS; i++) {
@@ -806,9 +849,24 @@ export default function FlakGame({
             <strong>{hud.score.toLocaleString('en-US')}</strong>
             {hud.streak > 1 && <span>Streak ×{hud.streak}</span>}
           </div>
-          {hud.bombs > 0 && (
-            <output className="flak-alarm">Bomb falling — shoot it down</output>
-          )}
+          <div className="flak-alarms">
+            {hud.bombs > 0 && (
+              <output className="flak-alarm">
+                Bomb falling{touch ? '' : ' — shoot it down'}
+              </output>
+            )}
+            {hud.divers > 0 && (
+              <output className="flak-alarm" data-k="diver">
+                Fighter diving
+              </output>
+            )}
+            {hud.ashore > 0 && (
+              <output className="flak-alarm" data-k="ashore">
+                Troops ashore ×{hud.ashore}
+                {touch ? '' : ' — rake the beach'}
+              </output>
+            )}
+          </div>
           {banner && (
             <output className="flak-banner" key={banner.id}>
               <strong>{banner.title}</strong>
@@ -851,7 +909,7 @@ export default function FlakGame({
             <div className="flak-tally">
               <small>DOWNED</small>
               <strong>
-                {hud.downed} / {RAIDS.length}
+                {hud.downed} / {SORTIES.length}
               </strong>
             </div>
           </div>
@@ -917,12 +975,12 @@ export default function FlakGame({
             <p>
               {error ||
                 (hud.status === 'ready'
-                  ? 'Three raids come in from the sea. Shoot down the transports before they drop paratroopers, break up the fighters’ strafing runs, and stop the bombers — or their bombs — before they reach your battery.'
+                  ? 'Three raids come in from the sea, each heavier than the last. Transports drop paratroopers who land and run for your battery; bombers come with fighter escorts that peel off and dive on you.'
                   : hud.status === 'paused'
                     ? 'Take a breath. The raid will wait.'
                     : hud.status === 'won'
                       ? 'Three raids turned back and the guns are still standing.'
-                      : `The battery was overrun in raid ${hud.raid}. Go for the transports first: every parachute that lands costs you.`)}
+                      : `The battery was overrun in raid ${hud.raid}. Stop the parachutes before they land, and turn on a diving fighter the moment the warning sounds.`)}
             </p>
             {summary && !error && (
               <div className="flak-summary">
@@ -940,7 +998,7 @@ export default function FlakGame({
                   <div>
                     <dt>Aircraft downed</dt>
                     <dd>
-                      {summary.downed} / {RAIDS.length}
+                      {summary.downed} / {SORTIES.length}
                     </dd>
                   </div>
                   <div>
@@ -954,7 +1012,9 @@ export default function FlakGame({
                     <dt>Paratroopers stopped</dt>
                     <dd>
                       {summary.stopped}
-                      {summary.landed ? ` (${summary.landed} landed)` : ''}
+                      {summary.assaults
+                        ? ` (${summary.assaults} reached the battery)`
+                        : ''}
                     </dd>
                   </div>
                   <div>
@@ -1003,11 +1063,13 @@ export default function FlakGame({
                   </span>
                   <span>
                     <b>Watch the edges</b>Arrows point to threats outside your
-                    view. Red means a bomb — you can shoot it down.
+                    view. Flashing red is a bomb or a diving fighter — shoot it
+                    or take the hit.
                   </span>
                   <span>
-                    <b>Mind the magazines</b>80 rounds, then a short change.
-                    Reload in a lull rather than mid-attack.
+                    <b>Hold the beach</b>Troops that land run for the battery
+                    with charges. Lower the guns and rake them before they
+                    arrive.
                   </span>
                 </div>
                 <p className="flak-instructions">

@@ -7,9 +7,14 @@ export const MAX_ALTITUDE = 140;
 export const PASS_SECONDS = 40;
 export const CRUISE_ALTITUDE = 72;
 export const BOMBS_PER_PASS = 4;
+/** A pointed aim slides the aircraft only this far off the route, by this share of the aim. */
+export const SLIDE = 60;
+export const SLIDE_SHARE = 0.3;
 /** Pointed aim is held inside a forward cone so the guns stay believable. */
 export const AIM_NEAR = 110;
 export const AIM_FAR = 720;
+/** How many times the snap radius a held lock survives. */
+export const LOCK_HOLD = 2.4;
 export const CENTERS = [-170, 130, -190];
 export const GUNS: readonly Vec3[] = [
   { x: -5.2, y: -0.15, z: -1.4 },
@@ -117,11 +122,13 @@ export function fly(b: AirBattle, input: AirInput, dt: number) {
   }
   if (b.phase !== 'exit') {
     // A pointed aim steers the aircraft toward it; the stick remains a direct nudge.
+    // The aircraft leans toward the sight rather than chasing it, so the view holds steady
+    // and a target stays under the cursor that picked it.
     if (pointed)
       f.desiredOffset = clamp(
-        (pointed.x - CENTERS[b.pass]) * Math.cos(route),
-        -CORRIDOR,
-        CORRIDOR,
+        (pointed.x - CENTERS[b.pass]) * Math.cos(route) * SLIDE_SHARE,
+        -SLIDE,
+        SLIDE,
       );
     f.desiredOffset = clamp(
       f.desiredOffset + clamp(input.x, -1, 1) * 65 * dt,
@@ -135,7 +142,7 @@ export function fly(b: AirBattle, input: AirInput, dt: number) {
     );
   }
   const desired = pointed
-    ? clamp((f.desiredOffset - f.offset) * 0.6, -62, 62)
+    ? clamp((f.desiredOffset - f.offset) * 1.5, -52, 52)
     : clamp((f.desiredOffset - f.offset) * 2.4, -45, 45);
   f.lateralSpeed = mix(f.lateralSpeed, desired, 1 - Math.exp(-dt * 5));
   const vy = clamp((f.desiredAltitude - f.position.y) * 2, -20, 20);
@@ -179,10 +186,12 @@ export function resolveAim(b: AirBattle, aim: AirInput['aim']) {
   if (assist > 0)
     for (const t of b.targets) {
       if (!t.active || t.health <= 0) continue;
-      const gap = Math.hypot(
-        Math.max(0, Math.abs(t.position.x - point.x) - t.half.x),
-        Math.max(0, Math.abs(t.position.z - point.z) - t.half.z),
-      );
+      // A lock is sticky: the sight has to move well clear before it lets go.
+      const gap =
+        Math.hypot(
+          Math.max(0, Math.abs(t.position.x - point.x) - t.half.x),
+          Math.max(0, Math.abs(t.position.z - point.z) - t.half.z),
+        ) / (t.id === f.locked ? LOCK_HOLD : 1);
       if (gap < best) {
         best = gap;
         locked = t;

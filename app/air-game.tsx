@@ -208,7 +208,11 @@ export default function AirGame({
         ].includes(e.code)
       ) {
         e.preventDefault();
-        if (e.code !== 'KeyF' && e.code !== 'Space' && !e.code.startsWith('Shift'))
+        if (
+          e.code !== 'KeyF' &&
+          e.code !== 'Space' &&
+          !e.code.startsWith('Shift')
+        )
           mouseAim.current = false;
         controls.current.press(e.code, e.repeat);
       } else if (e.code === 'KeyC' && !e.repeat) {
@@ -261,11 +265,17 @@ export default function AirGame({
                   c = cursor.current;
                 const tx = Math.max(
                     -0.92,
-                    Math.min(0.92, REST.x + sample.x * 0.62 + dragOffset.current.x),
+                    Math.min(
+                      0.92,
+                      REST.x + sample.x * 0.62 + dragOffset.current.x,
+                    ),
                   ),
                   ty = Math.max(
                     -0.5,
-                    Math.min(0.62, REST.y + sample.y * 0.42 + dragOffset.current.y),
+                    Math.min(
+                      0.62,
+                      REST.y + sample.y * 0.42 + dragOffset.current.y,
+                    ),
                   );
                 c.x += (tx - c.x) * ease;
                 c.y += (ty - c.y) * ease;
@@ -319,7 +329,9 @@ export default function AirGame({
                     setKills((list) => [...list.slice(-3), kill]);
                     window.setTimeout(
                       () =>
-                        setKills((list) => list.filter((k) => k.id !== kill.id)),
+                        setKills((list) =>
+                          list.filter((k) => k.id !== kill.id),
+                        ),
                       2600,
                     );
                   }
@@ -340,11 +352,17 @@ export default function AirGame({
             );
             const flying = b.phase === 'approach' || b.phase === 'attack';
             const showSights = b.status === 'playing' && flying;
-            const lock = showSights ? (scene.current?.bombTarget ?? null) : null;
+            const lock = showSights
+              ? (scene.current?.bombTarget ?? null)
+              : null;
             if (lock && lock !== lockedOn) audio.current?.lock();
             lockedOn = lock;
             for (const [element, point, on] of [
-              [gunSight.current, scene.current?.gun, b.aircraft.locked !== null],
+              [
+                gunSight.current,
+                scene.current?.gun,
+                b.aircraft.locked !== null,
+              ],
               [bombSight.current, scene.current?.bomb, lock !== null],
             ] as const) {
               if (!element) continue;
@@ -449,19 +467,36 @@ export default function AirGame({
     const rect = e.currentTarget.getBoundingClientRect();
     if (e.pointerType === 'touch') {
       // Any finger on the sky is a stick centered where it landed.
-      if (drag.current.move(e.pointerId, e.clientX, e.clientY) && dragOrigin.current) {
+      if (
+        drag.current.move(e.pointerId, e.clientX, e.clientY) &&
+        dragOrigin.current
+      ) {
         const reach = Math.min(rect.width, rect.height) * 0.2;
         dragOffset.current = {
-          x: Math.max(-1, Math.min(1, (e.clientX - dragOrigin.current.x) / reach)) * 0.62,
-          y: Math.max(-1, Math.min(1, (dragOrigin.current.y - e.clientY) / reach)) * 0.42,
+          x:
+            Math.max(
+              -1,
+              Math.min(1, (e.clientX - dragOrigin.current.x) / reach),
+            ) * 0.62,
+          y:
+            Math.max(
+              -1,
+              Math.min(1, (dragOrigin.current.y - e.clientY) / reach),
+            ) * 0.42,
         };
       }
       return;
     }
     mouseAim.current = true;
     cursor.current = {
-      x: Math.max(-1, Math.min(1, ((e.clientX - rect.left) / rect.width) * 2 - 1)),
-      y: Math.max(-1, Math.min(1, 1 - ((e.clientY - rect.top) / rect.height) * 2)),
+      x: Math.max(
+        -1,
+        Math.min(1, ((e.clientX - rect.left) / rect.width) * 2 - 1),
+      ),
+      y: Math.max(
+        -1,
+        Math.min(1, 1 - ((e.clientY - rect.top) / rect.height) * 2),
+      ),
     };
   };
   const endDrag = (id: number) => {
@@ -643,11 +678,11 @@ export default function AirGame({
             </p>
             <dl>
               <div>
-                <dt>Fly &amp; aim</dt>
+                <dt>Aim</dt>
                 <dd>
                   {touch
                     ? 'Push the left pad, or drag anywhere on the sky'
-                    : 'Point with the mouse — the aircraft follows your sight · arrows / WASD also steer'}
+                    : 'Point with the mouse — guns and bombs both go where you point · arrows / WASD also aim'}
                 </dd>
               </div>
               <div>
@@ -662,8 +697,8 @@ export default function AirGame({
                 <dt>Bomb</dt>
                 <dd>
                   {touch
-                    ? 'Tap Bomb when the ground ring turns red'
-                    : 'Space or right click when the ground ring turns red'}
+                    ? 'Tap Bomb: it lands on the ring under your sight · red means a sure hit'
+                    : 'Space or right click: it lands on the ring under your sight · red means a sure hit'}
                 </dd>
               </div>
             </dl>
@@ -674,8 +709,9 @@ export default function AirGame({
               out
             </p>
             <p className="air-tip">
-              The route flies itself; you slide left and right. Racks are
-              reloaded for every pass, so spend all four bombs.
+              The aircraft flies the route and leans toward your sight. Point
+              away from a red flak disc to slide clear. Racks are reloaded for
+              every pass, so spend all four bombs.
               {touch ? '' : ' Press C for the cockpit view.'}
             </p>
             <button className="air-primary" disabled={!loaded} onClick={start}>
@@ -702,7 +738,7 @@ export default function AirGame({
             {hud.commandDestroyed
               ? 'Command transport destroyed — survive the exit'
               : hud.phase === 'approach'
-                ? 'Approach · point where you want to fly'
+                ? 'Approach · point at what you want to hit'
                 : hud.phase === 'turn'
                   ? 'Racks reloaded · lining up the next pass'
                   : hud.phase === 'exit'
@@ -741,7 +777,7 @@ export default function AirGame({
             <>
               <TouchControls
                 key={hud.phase}
-                aimLabel="Fly"
+                aimLabel="Aim"
                 aimAriaLabel="Flight and aiming pad"
                 onAim={(axis) => {
                   controls.current.pad = { x: axis.x, y: -axis.y };
@@ -804,7 +840,9 @@ export default function AirGame({
               </footer>
               <footer className="air-gauge air-gauge-right">
                 <div>
-                  <small>{hud.hot ? 'GUNS COOLING' : 'GUNS · HOLD LEFT MOUSE'}</small>
+                  <small>
+                    {hud.hot ? 'GUNS COOLING' : 'GUNS · HOLD LEFT MOUSE'}
+                  </small>
                   <meter
                     className={hud.hot ? 'low' : ''}
                     aria-label="Gun temperature"

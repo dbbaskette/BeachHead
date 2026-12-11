@@ -200,6 +200,15 @@
 .flak-pip[data-k='bomb']::after {
   background: var(--flak-danger);
 }
+.flak-pip[data-k='diver']::before {
+  border-color: var(--flak-danger);
+  width: 17px;
+  height: 17px;
+  animation: flak-pulse 0.3s ease-in-out infinite alternate;
+}
+.flak-pip[data-k='diver']::after {
+  background: var(--flak-danger);
+}
 .flak-cue::before {
   content: '';
   position: absolute;
@@ -218,12 +227,28 @@
   border-top-width: 6px;
   border-bottom-width: 6px;
 }
-.flak-cue[data-k='bomb']::before {
+.flak-cue[data-k='bomb']::before,
+.flak-cue[data-k='diver']::before {
   border-left-color: var(--flak-danger);
   border-left-width: 24px;
   border-top-width: 13px;
   border-bottom-width: 13px;
   animation: flak-pulse 0.4s ease-in-out infinite alternate;
+}
+.flak-cue[data-k='diver']::before {
+  border-left-color: #ff5a2a;
+  animation-duration: 0.25s;
+}
+/* Landed troops: a boot-print chevron rather than an aircraft arrow. */
+.flak-cue[data-k='raider']::before {
+  border-left: 0;
+  border-top: 0;
+  border-bottom: 0;
+  width: 11px;
+  height: 11px;
+  border-right: 4px solid #ffd257;
+  border-top: 4px solid #ffd257;
+  transform: translate(-70%, -50%) rotate(45deg);
 }
 @keyframes flak-pulse {
   from {
@@ -324,10 +349,18 @@
     opacity: 0;
   }
 }
-.flak-alarm {
+.flak-alarms {
   position: absolute;
   top: 158px;
   left: 50%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  pointer-events: none;
+  transform: translateX(-50%);
+}
+.flak-alarm {
   margin: 0;
   padding: 5px 14px;
   border-radius: 4px;
@@ -338,9 +371,16 @@
   letter-spacing: 1.5px;
   text-transform: uppercase;
   white-space: nowrap;
-  pointer-events: none;
-  transform: translateX(-50%);
   animation: flak-pulse 0.45s ease-in-out infinite alternate;
+}
+.flak-alarm[data-k='diver'] {
+  background: #c2410ce6;
+  animation-duration: 0.28s;
+}
+.flak-alarm[data-k='ashore'] {
+  background: #7a5a12e6;
+  color: #ffe9b0;
+  animation: none;
 }
 .flak-feed {
   position: absolute;
@@ -380,6 +420,12 @@
 }
 .flak-feed li[data-tone='hot'] span {
   color: #ffb08a;
+}
+.flak-feed li[data-tone='warn'] {
+  border-right-color: #ffd257;
+}
+.flak-feed li[data-tone='warn'] span {
+  color: #ffe9b0;
 }
 .flak-feed li[data-tone='bad'] {
   border-right-color: var(--flak-danger);
@@ -467,9 +513,20 @@
   font-size: 15px;
   letter-spacing: 3px;
 }
-.flak-touch .flak-alarm {
+/* On a phone held sideways the alarms sit in a short row clear of the sight. */
+.flak-touch .flak-alarms {
   top: 118px;
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: center;
+  width: max-content;
+  max-width: min(310px, 40vw);
+  gap: 4px;
+}
+.flak-touch .flak-alarm {
+  padding: 4px 9px;
   font-size: 10px;
+  letter-spacing: 1px;
 }
 .flak-touch .flak-feed {
   top: 62px;
@@ -580,8 +637,11 @@
   .flak-touch .flak-banner {
     top: 116px;
   }
-  .flak-touch .flak-alarm {
-    top: 172px;
+  /* Below the tallest the event feed gets, so neither covers the other. */
+  .flak-touch .flak-alarms {
+    top: 236px;
+    flex-direction: column;
+    max-width: none;
   }
   .flak-touch .flak-feed {
     top: 116px;
@@ -636,7 +696,9 @@
   .flak-feed li,
   .flak-alarm,
   .flak-pip[data-k='bomb']::before,
-  .flak-cue[data-k='bomb']::before {
+  .flak-pip[data-k='diver']::before,
+  .flak-cue[data-k='bomb']::before,
+  .flak-cue[data-k='diver']::before {
     animation: none;
   }
 }

@@ -1,6 +1,13 @@
 import * as T from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { FlakArt, aircraft, gun, paratrooper, consolidate } from './art';
+import {
+  FlakArt,
+  TROOPER_FEET,
+  aircraft,
+  gun,
+  paratrooper,
+  consolidate,
+} from './art';
 import { coastalMaterial } from '../air/surfaces';
 import { makeOcean, makeSky } from '../naval/ocean';
 import { bakeCoastalEnvironment, COASTAL_SUN } from '../naval/daylight';
@@ -10,8 +17,12 @@ import { BillboardPool, TracerPool, createBombGeometry } from '../vfx';
 import {
   aimDirection,
   eyePosition,
+  groundHeight,
   leadPoint,
+  BATTERY,
   PLANE_SCALE,
+  POOL,
+  TROOP_POOL,
   TROOPER_SCALE,
   type Aircraft,
   type FlakState,
@@ -20,25 +31,15 @@ import {
 } from './simulation';
 
 /** Coastal dune profile that keeps the battery level and slopes smoothly below sea level. */
-export function flakCoastHeight(x: number, z: number): number {
-  const dune =
-    2.3 +
-    Math.sin(x * 0.008) *
-      Math.sin(z * 0.013) *
-      Math.min(17, Math.max(0, z) * 0.08) +
-    Math.sin(x * 0.021 + z * 0.019) * 1.3;
-  const shoreZ = -82 + Math.sin(x * 0.015) * 6;
-  const t = T.MathUtils.smoothstep(z, shoreZ - 38, shoreZ + 52);
-  return T.MathUtils.lerp(-2.4, dune, t);
-}
+export const flakCoastHeight = groundHeight;
 const FLAK_UP = new T.Vector3(0, 1, 0);
 
 /** Screen-space gunnery aids, rewritten every frame for the DOM overlay. */
 export const PIP_SLOTS = 8;
-export const CUE_SLOTS = 10;
-/** Values per lead mark: x, y (CSS px), state (0 hidden, 1 shown, 2 on target), kind (0 aircraft, 1 bomb). */
+export const CUE_SLOTS = 12;
+/** Values per lead mark: x, y (CSS px), state (0 hidden, 1 shown, 2 on target), kind (0 aircraft, 1 bomb, 2 diving fighter). */
 export const PIP_STRIDE = 4;
-/** Values per edge cue: x, y (CSS px), angle (rad), kind (0 bomber, 1 transport, 2 fighter, 3 bomb, 4 paratrooper), shown. */
+/** Values per edge cue: x, y (CSS px), angle (rad), kind (0 bomber, 1 transport, 2 fighter, 3 bomb, 4 paratrooper, 5 landed troops, 6 diving fighter), shown. */
 export const CUE_STRIDE = 5;
 export type FlakSight = {
   pips: Float32Array;
@@ -95,6 +96,8 @@ type PlaneSlot = {
 };
 const PARTICLES = 360;
 const CHUNKS = 48;
+/** Canopies left lying where troops came down. */
+const CANOPIES = 18;
 
 export class FlakScene {
   private renderer: T.WebGLRenderer;
@@ -170,7 +173,7 @@ export class FlakScene {
     ['bomber', 'transport', 'fighter'] as const
   ).flatMap((kind) => {
     const proto = aircraft(this.art, kind);
-    return Array.from({ length: 4 }, (_, idx) => {
+    return Array.from({ length: POOL[kind] }, (_, idx) => {
       if (idx === 0) return { id: -1, ...proto, kind, trail: 0 };
       const root = proto.root.clone();
       const props = proto.props.map(
@@ -181,13 +184,16 @@ export class FlakScene {
   });
   private troops = (() => {
     const proto = paratrooper(this.art);
-    return Array.from({ length: 20 }, (_, idx) => {
+    return Array.from({ length: TROOP_POOL }, (_, idx) => {
       if (idx === 0) return { id: -1, ...proto };
       const root = proto.root.clone();
       const canopy = root.getObjectByName('canopy') as T.Group;
-      return { id: -1, root, canopy };
+      const legs = root.children.filter((c) => c.name.startsWith('leg-'));
+      return { id: -1, root, canopy, legs };
     });
   })();
+  private canopies: T.InstancedMesh;
+  private canopyCursor = 0;
   private tracers: TracerPool;
   private bombs: T.InstancedMesh;
   private shells: T.InstancedMesh;
@@ -287,6 +293,15 @@ export class FlakScene {
     this.bombs.count = 0;
     this.bombs.frustumCulled = false;
     this.scene.add(this.bombs);
+    this.canopies = new T.InstancedMesh(
+      this.art.trooperDome!,
+      this.art.trooperFabric!,
+      CANOPIES,
+    );
+    this.canopies.count = 0;
+    this.canopies.frustumCulled = false;
+    this.canopies.receiveShadow = true;
+    this.scene.add(this.canopies);
     this.chunks = new T.InstancedMesh(
       this.art.box,
       this.art.olivePaint,
@@ -652,6 +667,8 @@ export class FlakScene {
     this.light.intensity = 0;
     this.bombs.count = 0;
     this.shells.count = 0;
+    this.canopies.count = 0;
+    this.canopyCursor = 0;
     this.smoke.clear();
     this.flashes.clear();
     this.tracers.clear();
@@ -918,21 +935,80 @@ export class FlakScene {
         const dust = this.emit(
           false,
           at.x,
-          1.5,
+          at.y + 1,
           at.z,
-          5,
-          2.2,
+          4,
+          1.8,
           0.66,
           0.6,
           0.45,
-          0.6,
+          0.5,
           0.6,
         );
-        dust.vy = 2;
+        dust.vy = 1.5;
+        // The canopy settles where the trooper came down and stays there.
+        const slot = this.canopyCursor % CANOPIES;
+        this.canopyCursor++;
+        // Blown flat a few metres downwind of him.
+        this.object.position.set(at.x + 2.2, at.y - 0.03, at.z + 4.6);
+        this.object.rotation.set(0, at.x * 0.7, 0.04);
+        this.object.scale.set(
+          TROOPER_SCALE * 1.15,
+          TROOPER_SCALE * 0.1,
+          TROOPER_SCALE * 0.9,
+        );
+        this.object.updateMatrix();
+        this.canopies.setMatrixAt(slot, this.object.matrix);
+        this.canopies.count = Math.min(CANOPIES, this.canopyCursor);
+        this.canopies.instanceMatrix.needsUpdate = true;
+      } else if (e.kind === 'assault') {
+        // A charge thrown into the parapet.
+        this.explosion(at, 0.24, 3);
+        this.sparks(at, this.touch ? 4 : 8, 22, 1);
+        this.debris(at, 0, 8, 0, 4, 10, 0.5);
+        this.shake = Math.max(this.shake, 0.75);
+      } else if (e.kind === 'ground') {
+        const size = this.legible(at, 1.2, 0.012);
+        if (e.value) {
+          const spray = this.emit(
+            false,
+            at.x,
+            0.4,
+            at.z,
+            size,
+            0.9,
+            0.92,
+            0.95,
+            0.96,
+            0.7,
+            1.4,
+          );
+          spray.vx = 0;
+          spray.vy = 9;
+          spray.gravity = 16;
+        } else {
+          this.fire(at, size * 0.8, 0.07, 1.1);
+          const dust = this.emit(
+            false,
+            at.x,
+            at.y + 0.3,
+            at.z,
+            size * 1.2,
+            1.3,
+            0.6,
+            0.54,
+            0.4,
+            0.6,
+            1.2,
+          );
+          dust.vx = 0.6;
+          dust.vy = 5;
+          dust.drag = 2.5;
+        }
       } else if (e.kind === 'crash' || e.kind === 'blast') {
         const ground = flakCoastHeight(at.x, at.z);
         const sea = ground < 0;
-        const near = Math.hypot(at.x, at.z - 4);
+        const near = Math.hypot(at.x - BATTERY.x, at.z - BATTERY.z);
         const big = e.kind === 'blast' ? 1.25 : 1.6;
         this.point.set(at.x, Math.max(0, ground) + 2, at.z);
         if (sea) {
@@ -1116,13 +1192,19 @@ export class FlakScene {
     let pips = 0,
       cues = 0;
     const playing = s.status === 'playing';
-    // Bombs first: they are the most urgent thing in the sky.
-    if (playing)
+    // Bombs and diving fighters first: they are the most urgent things in the sky.
+    if (playing) {
       for (let i = 0; i < s.bombs.length; i++) {
         const b = s.bombs[i];
-        pips = this.pip(pips, b, 1, 5);
+        pips = this.pip(pips, b, 1, 4);
         cues = this.cue(cues, b.x, b.y, b.z, 3);
       }
+      for (const p of s.planes)
+        if (p.health > 0 && p.mode === 'dive') {
+          pips = this.pip(pips, p, 2, 5);
+          cues = this.cue(cues, p.x, p.y, p.z, 6);
+        }
+    }
     for (const p of s.planes) {
       let slot = this.planes.find((v) => v.id === p.id);
       if (!slot) {
@@ -1142,12 +1224,14 @@ export class FlakScene {
         Math.atan2(-p.vx, -p.vz) + (p.falling ? tumble * p.falling * 0.08 : 0),
         p.falling
           ? tumble * p.falling * (0.55 + (p.id % 3) * 0.3)
-          : Math.sin(p.age * 0.4) * 0.025,
+          : p.kind === 'fighter'
+            ? -p.roll
+            : Math.sin(p.age * 0.4) * 0.025,
         'YXZ',
       );
       for (const prop of slot.props)
         prop.rotation.z = s.time * (p.health > 0 ? 41 : 12);
-      if (p.health > 0 && playing) {
+      if (p.health > 0 && playing && p.mode !== 'dive') {
         pips = this.pip(pips, p, 0, p.kind === 'fighter' ? 5 : 7);
         cues = this.cue(cues, p.x, p.y, p.z, CUE_KIND[p.kind]);
       }
@@ -1195,6 +1279,12 @@ export class FlakScene {
         slot.id = -1;
         slot.root.visible = false;
       }
+    // Troops on the ground come before those still under canopy.
+    if (playing)
+      for (const t of s.troops)
+        if (t.state === 'ground' && t.health > 0)
+          cues = this.cue(cues, t.x, t.y + 2, t.z, 5);
+    const feet = TROOPER_FEET * TROOPER_SCALE;
     for (const t of s.troops) {
       let slot = this.troops.find((v) => v.id === t.id);
       if (!slot) {
@@ -1203,18 +1293,44 @@ export class FlakScene {
         slot.id = t.id;
       }
       slot.root.visible = true;
-      slot.root.position.set(t.x, t.y, t.z);
-      slot.root.rotation.z = Math.sin(t.age * 1.7 + t.id) * 0.1;
-      slot.canopy.visible = t.age > 0.65;
-      const opening = Math.min(1, (t.age - 0.65) * 2.5);
-      slot.canopy.scale.set(
-        t.health > 0 ? Math.max(0.08, opening) : 0.23,
-        t.health > 0 ? 1 : 1.7,
-        t.health > 0 ? Math.max(0.08, opening) : 0.2,
+      const [left, right] = slot.legs;
+      if (t.state === 'air') {
+        slot.root.position.set(t.x, t.y, t.z);
+        slot.root.rotation.set(0, 0.6, Math.sin(t.age * 1.7 + t.id) * 0.1);
+        slot.canopy.visible = t.age > 0.65;
+        const opening = Math.min(1, (t.age - 0.65) * 2.5);
+        slot.canopy.scale.set(
+          t.health > 0 ? Math.max(0.08, opening) : 0.23,
+          t.health > 0 ? 1 : 1.7,
+          t.health > 0 ? Math.max(0.08, opening) : 0.2,
+        );
+        // Knees together for the landing.
+        left.rotation.x = right.rotation.x = 0.22;
+        // Only the ones about to touch down earn a warning.
+        if (playing && t.health > 0 && t.y < 70)
+          cues = this.cue(cues, t.x, t.y + 5, t.z, 4);
+        continue;
+      }
+      slot.canopy.visible = false;
+      const heading = Math.atan2(BATTERY.x - t.x, BATTERY.z - t.z) + Math.PI;
+      if (t.state === 'spent') {
+        // Gone to ground after throwing the charge.
+        slot.root.position.set(t.x, t.y + 0.34 * TROOPER_SCALE, t.z);
+        slot.root.rotation.set(-1.42, heading, 0, 'YXZ');
+        left.rotation.x = 0.12;
+        right.rotation.x = -0.3;
+        continue;
+      }
+      const stride = t.ground * (t.y < 0 ? 5 : 9.5) + t.id;
+      const swing = Math.sin(stride);
+      slot.root.position.set(
+        t.x,
+        t.y + feet - 0.08 + Math.abs(Math.cos(stride)) * 0.1,
+        t.z,
       );
-      // Only the ones about to touch down earn a warning.
-      if (playing && t.health > 0 && t.y < 70)
-        cues = this.cue(cues, t.x, t.y + 5, t.z, 4);
+      slot.root.rotation.set(-0.3, heading, swing * 0.05, 'YXZ');
+      left.rotation.x = 0.3 + swing * 0.85;
+      right.rotation.x = 0.3 - swing * 0.85;
     }
     let tracerCount = 0;
     let flashCount = 0;

@@ -11,6 +11,7 @@ import {
   projectilePoint,
   bombLock,
   releaseBomb,
+  TOSS_FAR,
 } from './weapons';
 import {
   BOMBS_PER_PASS,
@@ -18,6 +19,7 @@ import {
   CRUISE_ALTITUDE,
   GUNS,
   RACKS,
+  SLIDE,
   hardpoint,
   steerRelative,
 } from './flight';
@@ -241,12 +243,70 @@ void test('pointed aim steers the aircraft, converges the guns and snaps to a ne
   for (let i = 0; i < 120; i++)
     stepAir(b, {
       ...NEUTRAL,
-      aim: { x: start + 60, z: f.position.z - 300, assist: 0 },
+      aim: { x: start + 150, z: f.position.z - 300, assist: 0 },
     });
-  assert.ok(f.position.x > start + 20, 'the aircraft slides toward the sight');
+  assert.ok(f.position.x > start + 20, 'the aircraft leans toward the sight');
+  assert.ok(
+    f.position.x < start + SLIDE + 0.01,
+    'but never chases it across the bay',
+  );
   assert.ok(Math.abs(f.position.y - CRUISE_ALTITUDE) < 0.01);
   // With no pointer the legacy stick still works and the lock clears.
   stepAir(b, NEUTRAL);
+  assert.equal(f.locked, null);
+});
+
+void test('a bomb lands on the pointed sight, a lock holds, and the toss has a limit', () => {
+  const b = startAirBattle();
+  b.phase = 'attack';
+  const f = b.aircraft,
+    land = (aim: { x: number; z: number; assist: number }) => {
+      b.projectiles = [];
+      b.bombs = BOMBS_PER_PASS;
+      b.bombCooldown = 0;
+      stepAir(b, { ...NEUTRAL, aim });
+      const bomb = releaseBomb(b);
+      assert.ok(bomb);
+      return predictImpact(bomb, b.targets)?.position;
+    };
+  b.targets = [];
+  // Open water well off to one side: the bomb goes where the sight is, not under the nose.
+  const open = { x: f.position.x - 90, z: f.position.z - 260, assist: 0 },
+    splash = land(open);
+  assert.ok(splash);
+  assert.ok(Math.hypot(splash.x - open.x, splash.z - open.z) < 3);
+  // Past the envelope the throw stops at its far edge instead of following the sight.
+  const far = land({ x: f.position.x, z: f.position.z - 700, assist: 0 });
+  assert.ok(far);
+  assert.ok(Math.abs(f.position.z - far.z - TOSS_FAR) < 12);
+  // A moving craft is led for the bomb's whole fall once the sight has locked it.
+  const craft = makeTarget('craft', 'c', f.position.x - 60, f.position.z - 300);
+  craft.velocity = { x: 6, y: 0, z: 0 };
+  b.targets = [craft];
+  const hit = land({ x: craft.position.x, z: craft.position.z, assist: 16 });
+  assert.equal(f.locked, 'c');
+  assert.ok(hit);
+  const seconds = Math.sqrt((2 * f.position.y) / 9.81),
+    met = craft.position.x + craft.velocity.x * seconds;
+  assert.ok(Math.abs(hit.x - met) < craft.half.x + 2);
+  // The sight can drift well off the hull before the lock lets go.
+  stepAir(b, {
+    ...NEUTRAL,
+    aim: {
+      x: craft.position.x + craft.half.x + 30,
+      z: craft.position.z,
+      assist: 16,
+    },
+  });
+  assert.equal(f.locked, 'c');
+  stepAir(b, {
+    ...NEUTRAL,
+    aim: {
+      x: craft.position.x + craft.half.x + 60,
+      z: craft.position.z,
+      assist: 16,
+    },
+  });
   assert.equal(f.locked, null);
 });
 

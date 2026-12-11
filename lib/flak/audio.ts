@@ -350,6 +350,10 @@ export class FlakAudio {
       1100,
     );
   }
+  /** A fighter rolling in on the battery: a rising howl for the length of the dive. */
+  dive(seconds: number, pan = 0) {
+    this.sweep('sawtooth', 190, 520, seconds, 0.03, 0.2, pan, 1700);
+  }
   /** A distant hand-cranked siren as each raid is sighted. */
   siren() {
     const context = this.context,

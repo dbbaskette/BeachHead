@@ -49,7 +49,7 @@ Actual gameplay captures. All stages keep floating enemy labels, health bars and
 
 [![Hold the Skies gameplay: coastal antiaircraft guns, WWII transports and descending parachutes.](docs/images/stage-2-flak.jpg)](https://dbbaskette.github.io/BeachHead/)
 
-Man a German four-barrel coastal antiaircraft battery through three raids. Lead twin-engine bombers and transports, interrupt parachute drops, and protect the battery from falling bombs and landed troops. Shells have flight time and gravity, so each aircraft carries a gold lead mark that turns red when the sight is on it; arrows at the screen edge point to threats outside the view, and a falling bomb can be shot down. Kills build a score streak, the battery is patched up between raids, and the mission ends with a star rating. The gun reloads its 80-round magazines automatically, or early with **R**.
+Man a German four-barrel coastal antiaircraft battery through three raids. Each raid is heavier than the last: 35 aircraft in all. Bombers come with fighter escorts flying in twos and threes that peel off one after another and dive on the battery, with a warning before they open fire; shooting the escort first saves the battery from strafing, shooting the bomber first stops the bomb. Transports drop paratroopers who land on the beach and dunes, run or wade toward the battery and throw charges when they arrive, so lower the guns and rake the beach. Shells have flight time and gravity, so each aircraft carries a gold lead mark that turns red when the sight is on it; arrows at the screen edge point to threats outside the view, and a falling bomb can be shot down. Kills build a score streak, the battery is patched up between raids, and the mission ends with a star rating. The gun reloads its 80-round magazines automatically, or early with **R**.
 
 - **Desktop:** mouse or WASD / arrows to aim, hold click / Space to fire, R to reload, right-click or Z for the precision sight, Shift for slower keyboard aim, Esc to pause.
 - **Mobile:** hold and move the left aim pad, hold Fire with the other thumb, or swipe the sky. The optic button narrows the view for precision. Quick taps also fire.
@@ -93,9 +93,9 @@ Frontal armor reduces damage; a rocket into the flank or rear can break a track,
 
 **PLAYABLE · GUIDED FIGHTER-BOMBER MISSION**
 
-Fly three automatic attack passes across the bay, along the beach and against the striped command transport. The route and altitude fly themselves: **point where you want to go** and the aircraft slides and banks toward the sight while the guns converge on it. The racks are reloaded with **four bombs for every pass**. Destroy the command transport and survive the exit to win. Shore flak commits to a point when fired and marks it with a red ring at flight level: slide out of the ring before the fuse runs down, or silence the batteries before later passes.
+Fly three automatic attack passes across the bay, along the beach and against the striped command transport. The route and altitude fly themselves: **point at what you want to hit**. One sight aims both the guns and the bombs, and the aircraft leans toward it without chasing it across the bay. The racks are reloaded with **four bombs for every pass**. Destroy the command transport and survive the exit to win. Shore flak commits to a point when fired and marks it with a red ring at flight level: point away from it to slide clear before the fuse runs down, or silence the batteries before later passes.
 
-The crosshair is the gun sight and snaps onto a target it is nearly touching. The ring on the ground shows where a bomb released now would land: it turns red, reads **DROP** and sounds a tone when a target is inside the blast. Kills in quick succession build a streak worth up to double score. The default view is a chase camera behind the aircraft; **C** switches to the cockpit. Smoke, sinking wrecks, interrupted unloading and surviving defenses persist between passes. A full mission lasts about **2½ minutes**.
+The crosshair is the gun sight; it snaps onto a target it is nearly touching and holds that lock while you track it. A bomb is thrown to land on the ring under the sight, and leads a locked target that is moving: the ring turns red, reads **DROP** and sounds a tone when a target is inside the blast. A sight held far ahead or far to the side stops the ring at the edge of the throw. Kills in quick succession build a streak worth up to double score. The default view is a chase camera behind the aircraft; **C** switches to the cockpit. Smoke, sinking wrecks, interrupted unloading and surviving defenses persist between passes. A full mission lasts about **2½ minutes**.
 
 [Validation and measured limits](docs/stage-3-validation.md) · [Flight and asset notes](docs/air-assets.md) · [Remaining playtest work](https://github.com/dbbaskette/BeachHead/issues/12)
 
@@ -105,7 +105,7 @@ The crosshair is the gun sight and snaps onto a target it is nearly touching. Th
 
 | Action | Stage 1 — Naval battle | Stage 3 — Air assault | Stage 4 — Beach defense |
 | --- | --- | --- | --- |
-| Aim / fly | Mouse; WASD / arrows | Point with the mouse; WASD / arrows | Mouse; WASD / arrows |
+| Aim / fly | Mouse; WASD / arrows | Point with the mouse (guns and bombs); WASD / arrows | Mouse; WASD / arrows |
 | Fire guns | Hold left mouse or Space | Hold left mouse or **F** | Hold left mouse or Space |
 | Range / altitude | Mouse wheel; W/S | Automatic cruise height | Mouse wheel; W/S |
 | Fine control | Shift / right mouse | Aim assist near targets | Small pointer movements |

@@ -11,7 +11,8 @@ import { makeCoastalAtmosphere } from './coastal-atmosphere';
 import { placePilotCamera } from './pilot-view';
 import { makeChasePlane } from './chase-plane';
 import { terrainHeight } from './targets';
-import { GRAVITY, LOCK_RADIUS, bombLock } from './weapons';
+import { CENTERS, SLIDE } from './flight';
+import { GRAVITY, LOCK_RADIUS, bombAim, bombLock } from './weapons';
 import { createBloomComposer } from '../post-processing';
 import { TracerPool, createBombGeometry } from '../vfx';
 import {
@@ -260,6 +261,10 @@ export class AirScene {
     const portrait = this.camera.aspect < 1;
     this.camera.fov =
       this.view === 'cockpit' ? (portrait ? 70 : 64) : portrait ? 74 : 52;
+    // The cockpit needs a very close near plane for its own frame. The chase view does
+    // not, and a farther one keeps the depth buffer fine enough that surf, water and sand
+    // stop fighting over the same pixels at the shoreline.
+    this.camera.near = this.view === 'cockpit' ? 0.12 : 3;
   }
   setView(view: AirView) {
     if (view === this.view) return;
@@ -305,16 +310,27 @@ export class AirScene {
     const heading = b.phase === 'turn' ? f.heading : b.pass === 1 ? Math.PI : 0;
     const fx = Math.sin(heading),
       fz = -Math.cos(heading);
-    const back = portrait ? 62 : 44,
-      up = portrait ? 27 : 19;
+    const back = portrait ? 62 : 50,
+      up = portrait ? 27 : 21;
+    // Hold the view on the route and let the aircraft lean across it: the less the camera
+    // slides, the less the ground drifts under a still cursor. It follows only as far as
+    // keeping the aircraft in frame requires.
+    const half =
+      back *
+      Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) *
+      this.camera.aspect;
+    const follow =
+        b.phase === 'turn' ? 1 : Math.max(0, 1 - (0.72 * half) / SLIDE),
+      centre = CENTERS[Math.min(b.pass, CENTERS.length - 1)],
+      viewX = centre + (f.position.x - centre) * follow;
     if (!this.anchored || dt === 0) {
-      this.anchor.set(f.position.x, f.position.y, f.position.z);
+      this.anchor.set(viewX, f.position.y, f.position.z);
       this.anchored = true;
     } else {
       // The camera trails sideways and vertically so banks and dives read against the frame.
       const side = 1 - Math.exp(-dt * 5.5),
         rise = 1 - Math.exp(-dt * 3.5);
-      this.anchor.x += (f.position.x - this.anchor.x) * side;
+      this.anchor.x += (viewX - this.anchor.x) * side;
       this.anchor.y += (f.position.y - this.anchor.y) * rise;
       this.anchor.z = f.position.z;
       if (b.phase === 'turn') this.anchor.x = f.position.x;
@@ -324,7 +340,7 @@ export class AirScene {
       this.anchor.y + up,
       this.anchor.z - fz * back,
     );
-    this.look.set(f.position.x + fx * 235, 8, f.position.z + fz * 235);
+    this.look.set(this.anchor.x + fx * 235, 8, f.position.z + fz * 235);
     this.camera.up.set(0, 1, 0);
     this.camera.lookAt(this.look);
     if (!reduced) {
@@ -587,12 +603,15 @@ export class AirScene {
       this.touch.matches,
       this.renderer.getPixelRatio(),
     );
-    if (this.predictTime < 0 || b.time - this.predictTime > 0.1) {
+    // A pointed sight moves the bomb ring with the cursor, so it is solved every frame.
+    if (this.predictTime < 0 || f.aim || b.time - this.predictTime > 0.1) {
       this.predictTime = b.time;
       this.bomb =
         b.bombs && b.phase === 'attack'
-          ? (predictImpact(bombSolution(f, b.released % 2), b.targets)
-              ?.position ?? null)
+          ? (predictImpact(
+              bombSolution(f, b.released % 2, bombAim(b)),
+              b.targets,
+            )?.position ?? null)
           : null;
       this.bombTarget = this.bomb
         ? (bombLock(
