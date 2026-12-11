@@ -6,10 +6,10 @@ import {
   type TouchAxis,
 } from '@/lib/touch-input';
 import { useEffect, useRef, useState } from 'react';
+import './pillbox.css';
 import {
   ArrowUpRight,
   ChevronLeft,
-  Crosshair,
   Pause,
   Play,
   RotateCcw,
@@ -25,6 +25,9 @@ import {
 import {
   AIM_BOUNDS,
   SUPPORT_REQUIRED,
+  WAVE_COUNTS,
+  type DamageSource,
+  type PillboxEvent,
   type SupplyChoice,
   type PillboxBattle,
 } from '@/lib/pillbox/types';
@@ -40,25 +43,137 @@ import {
   chooseSupplies,
 } from '@/lib/pillbox/combat-actions';
 
-const snapshot = (b: PillboxBattle) => ({
-  status: b.status,
-  wave: b.wave,
-  overheated: b.overheated,
-  score: b.score,
-  kills: b.kills,
-  shots: b.shots,
-  hits: b.hits,
-  grenadeAmmo: b.grenadeAmmo,
-  grenadeCooldown: b.grenadeCooldown,
-  airSupportCharges: b.airSupportCharges,
-  airStrike: Boolean(b.airStrike),
-  supportProgress: b.supportProgress,
-  health: b.health,
-  heat: b.heat,
-  aimX: b.aimX,
-  aimZ: b.aimZ,
-});
+const flank = (x: number) => (x < -9 ? -1 : x > 9 ? 1 : 0);
+
+const snapshot = (b: PillboxBattle) => {
+  let hostiles = Math.max(0, (WAVE_COUNTS[b.wave - 1] ?? 0) - b.spawned);
+  let close = false,
+    mgTeams = 0,
+    mortarCrews = 0,
+    windup = 0,
+    windupSide = 0,
+    grenadesIn = 0,
+    mortarsIn = 0,
+    jeep = 0,
+    jeepSide = 0;
+  for (const s of b.soldiers) {
+    if (s.phase !== 'advance' && s.phase !== 'cover') continue;
+    hostiles++;
+    if (s.z > -34) close = true;
+    if (s.emplacement === 'firing') {
+      if (s.role === 'mortar') mortarCrews++;
+      else mgTeams++;
+    }
+    if (s.grenadeState === 'windup') {
+      windup++;
+      windupSide = flank(s.x);
+    }
+  }
+  for (const g of b.grenades) {
+    if (g.kind === 'mortar') mortarsIn++;
+    else grenadesIn++;
+  }
+  for (const j of b.jeeps)
+    if (j.phase === 'driving' || j.phase === 'unloading') {
+      jeep++;
+      jeepSide = Math.sign(j.side);
+      hostiles += j.passengers;
+    }
+  return {
+    status: b.status,
+    wave: b.wave,
+    overheated: b.overheated,
+    score: b.score,
+    kills: b.kills,
+    shots: b.shots,
+    hits: b.hits,
+    grenadeAmmo: b.grenadeAmmo,
+    grenadeReady: b.grenadeCooldown <= 0,
+    airSupportCharges: b.airSupportCharges,
+    airStrike: Boolean(b.airStrike),
+    supportProgress: b.supportProgress,
+    health: b.health,
+    heat: Math.round(b.heat),
+    aimX: b.aimX,
+    aimZ: b.aimZ,
+    streak: b.time < b.streakUntil ? b.streak : 0,
+    bestStreak: b.bestStreak,
+    vehicles: b.vehiclesStopped,
+    hostiles,
+    close,
+    mgTeams,
+    mortarCrews,
+    windup,
+    windupSide,
+    grenadesIn,
+    mortarsIn,
+    jeep,
+    jeepSide,
+    waveKills: b.waveStats.kills,
+    waveShots: b.waveStats.shots,
+    waveHits: b.waveStats.hits,
+    waveDamage: b.waveStats.damage,
+    waveVehicles: b.waveStats.vehicles,
+    waveStreak: b.waveStats.bestStreak,
+  };
+};
 type PillboxHud = ReturnType<typeof snapshot>;
+
+type FeedItem = {
+  id: number;
+  label: string;
+  points: number;
+  streak: number;
+  tone: 'kill' | 'special' | 'vehicle';
+  until: number;
+};
+type DamageCue = {
+  id: number;
+  side: number;
+  label: string;
+  amount: number;
+  until: number;
+};
+type Callout = { id: number; text: string; urgent: boolean; until: number };
+type Banner = { id: number; title: string; detail: string; until: number };
+type Cues = {
+  feed: FeedItem[];
+  damage: DamageCue | null;
+  callout: Callout | null;
+  banner: Banner | null;
+};
+const NO_CUES: Cues = { feed: [], damage: null, callout: null, banner: null };
+
+const DAMAGE_LABEL: Record<DamageSource, string> = {
+  rifle: 'Rifle fire',
+  'machine-gun': 'MG team',
+  'craft-gunner': 'Craft gunner',
+  grenade: 'Grenade',
+  mortar: 'Mortar',
+  breach: 'Breach',
+};
+const SIDE_LABEL = ['left', 'centre', 'right'] as const;
+const ROLE_LABEL = {
+  rifle: 'Rifleman',
+  'machine-gun': 'MG gunner',
+  mortar: 'Mortar crew',
+} as const;
+// Per-shot chatter from the simulation; the reticle already says this.
+const ROUTINE_MESSAGES = new Set([
+  'Hit confirmed.',
+  'Target down.',
+  'Adjust fire.',
+  '',
+]);
+const URGENT =
+  /incoming|breach|grenade from|mortar|jeep inbound|overheated|smoke/i;
+const WAVE_DETAIL = [
+  'Landing craft inbound. Hold your fire until the ramps drop.',
+  'Heavier assault. Watch for MG teams and jeeps on the flanks.',
+  'Final assault. Everything they have left is coming ashore.',
+];
+const pan = (x: number) => Math.max(-1, Math.min(1, x / 50));
+const far = (x: number, z: number) => Math.min(1, Math.hypot(x, z) / 150);
 
 export default function PillboxGame({
   onReturn,
@@ -89,6 +204,24 @@ export default function PillboxGame({
   const { muted, reducedMotion: steady } = useSettings();
   const sound = !muted;
   const reticleElement = useRef<HTMLDivElement>(null);
+  const hitMarker = useRef<SVGSVGElement>(null);
+  const [cues, setCues] = useState<Cues>(NO_CUES);
+  const cuesRef = useRef<Cues>(NO_CUES);
+  const cuesDirty = useRef(false);
+  const cueId = useRef(0);
+  const patchCues = (patch: Partial<Cues>) => {
+    cuesRef.current = { ...cuesRef.current, ...patch };
+    cuesDirty.current = true;
+  };
+  const announceWave = (wave: number) =>
+    patchCues({
+      banner: {
+        id: ++cueId.current,
+        title: `Wave ${wave} / ${WAVE_COUNTS.length}`,
+        detail: WAVE_DETAIL[wave - 1] ?? '',
+        until: performance.now() + 3600,
+      },
+    });
   const pointerAim = useRef(new PointerAim());
   const wakeRef = useRef<() => void>(() => {});
   const redrawRef = useRef<() => void>(() => {});
@@ -120,21 +253,28 @@ export default function PillboxGame({
     battle.current = createPillboxBattle();
     battle.current.status = 'playing';
     release();
-    audio.current?.setPaused(false);
-    void audio.current?.start();
+    cuesRef.current = NO_CUES;
+    announceWave(1);
+    const engine = audio.current;
+    engine?.setPaused(false);
+    void engine?.start().then(() => {
+      engine.setAmbient(true);
+      engine.cue('wave-start');
+    });
     publish();
     wakeRef.current();
     root.current?.focus();
   };
   const grenade = () => {
     applyPointerAim();
-    throwPlayerGrenade(battle.current);
+    if (throwPlayerGrenade(battle.current))
+      audio.current?.cue('thump', { pan: pan(battle.current.aimX) });
     publish();
     root.current?.focus();
   };
   const support = () => {
     applyPointerAim();
-    callAirSupport(battle.current);
+    if (callAirSupport(battle.current)) audio.current?.cue('flyby');
     publish();
     root.current?.focus();
   };
@@ -142,6 +282,8 @@ export default function PillboxGame({
     if (chooseSupplies(battle.current, choice)) {
       release();
       audio.current?.setPaused(false);
+      audio.current?.cue('wave-start');
+      announceWave(battle.current.wave);
       publish();
       wakeRef.current();
       root.current?.focus();
@@ -184,6 +326,234 @@ export default function PillboxGame({
         held.current = value;
       },
     });
+    let lastShot = -1,
+      burstOpen = false,
+      lastHitCue = -1,
+      lastHeatTick = -1,
+      strafeBlasts = 0,
+      lastMessage = '';
+    const callout = (text: string, now: number, urgent = URGENT.test(text)) => {
+      const shown = cuesRef.current.callout;
+      const live = shown && shown.until > now ? shown : null;
+      // A warning holds the line until it expires; routine reports that follow
+      // one another (armour remaining, rounds striking cover) update in place.
+      if (live?.urgent && !urgent) return;
+      patchCues({
+        callout: {
+          id: live && !urgent && !live.urgent ? live.id : ++cueId.current,
+          text,
+          urgent,
+          until: now + (urgent ? 3200 : 2600),
+        },
+      });
+    };
+    const mark = (kill: boolean) => {
+      const element = hitMarker.current;
+      if (!element) return;
+      element.classList.remove('hit', 'kill');
+      // Reading layout restarts the CSS animation for back-to-back hits.
+      void element.getBoundingClientRect();
+      element.classList.add(kill ? 'kill' : 'hit');
+    };
+    /** Routes one simulation event to the scene, the speakers and the HUD cues. */
+    const handle = (event: PillboxEvent, b: PillboxBattle, now: number) => {
+      scene.current?.event(event);
+      switch (event.type) {
+        case 'shot':
+          soundEngine.play('fire');
+          lastShot = b.time;
+          burstOpen = true;
+          if (event.hit) {
+            mark(false);
+            if (b.time - lastHitCue > 0.09) {
+              lastHitCue = b.time;
+              soundEngine.cue('hit', { pan: pan(event.x) });
+            }
+          }
+          if (b.heat > 72 && !b.overheated && b.time - lastHeatTick > 0.3) {
+            lastHeatTick = b.time;
+            soundEngine.cue('heat-warning');
+          }
+          break;
+        case 'down': {
+          mark(true);
+          soundEngine.cue('kill', {
+            pan: pan(event.x),
+            level: Math.min(8, event.streak),
+          });
+          const item: FeedItem = {
+            id: ++cueId.current,
+            label: ROLE_LABEL[event.role],
+            points: event.points,
+            streak: event.streak,
+            tone: event.role === 'rifle' ? 'kill' : 'special',
+            until: now + 2600,
+          };
+          patchCues({ feed: [...cuesRef.current.feed.slice(-3), item] });
+          break;
+        }
+        case 'jeep-destroyed':
+          soundEngine.play('impact', {
+            distance: far(event.x, event.z),
+            pan: pan(event.x),
+          });
+          soundEngine.cue('blast', {
+            distance: far(event.x, event.z),
+            pan: pan(event.x),
+            level: 1.3,
+          });
+          patchCues({
+            feed: [
+              ...cuesRef.current.feed.slice(-3),
+              {
+                id: ++cueId.current,
+                label: 'Jeep destroyed',
+                points: 400,
+                streak: 0,
+                tone: 'vehicle',
+                until: now + 3200,
+              },
+            ],
+          });
+          break;
+        case 'enemy-fire':
+          soundEngine.cue('crack', {
+            pan: pan(event.x),
+            distance: far(event.x, event.z),
+          });
+          if (event.heavy)
+            soundEngine.play('fire', { distance: 0.85, pan: pan(event.x) });
+          break;
+        case 'bunker-damage': {
+          const side = event.source === 'breach' ? 0 : flank(event.x);
+          const previous = cuesRef.current.damage;
+          // Hits from the same quarter in quick succession add up in one cue.
+          const stacked =
+            previous &&
+            previous.until > now &&
+            previous.side === side &&
+            previous.label === DAMAGE_LABEL[event.source];
+          patchCues({
+            damage: {
+              id: ++cueId.current,
+              side,
+              label: DAMAGE_LABEL[event.source],
+              amount: event.amount + (stacked ? previous.amount : 0),
+              until: now + 1900,
+            },
+          });
+          if (event.source === 'grenade' || event.source === 'mortar')
+            soundEngine.play('damage', { pan: pan(event.x * 4) });
+          else if (event.source === 'breach') {
+            soundEngine.play('damage');
+            soundEngine.cue('thump');
+          } else soundEngine.cue('ricochet', { pan: side * 0.7 });
+          break;
+        }
+        case 'breach':
+          callout(b.message, now, true);
+          break;
+        case 'grenade-impact':
+          soundEngine.play('impact', { distance: 0, pan: event.x / 12 });
+          soundEngine.cue('blast', { pan: event.x / 12, level: 1.25 });
+          break;
+        case 'player-blast':
+          if (event.strafe && strafeBlasts++ % 2) break;
+          soundEngine.play('impact', {
+            distance: far(event.x, event.z),
+            pan: pan(event.x),
+          });
+          soundEngine.cue('blast', {
+            distance: far(event.x, event.z),
+            pan: pan(event.x),
+            level: event.strafe ? 0.7 : 1,
+          });
+          break;
+        case 'mortar-launch':
+          soundEngine.cue('thump', { pan: pan(event.x), distance: 0.8 });
+          soundEngine.cue('whistle', { pan: pan(event.x) * 0.5, delay: 1.9 });
+          callout(b.message, now, true);
+          break;
+        case 'grenade-thrown':
+          soundEngine.cue('alarm', { pan: pan(event.x) });
+          callout(
+            `Grenade incoming from the ${SIDE_LABEL[flank(event.x) + 1]}!`,
+            now,
+            true,
+          );
+          break;
+        case 'ramp-down':
+          soundEngine.cue('ramp', { pan: pan(event.x), distance: 0.7 });
+          break;
+        case 'jeep-inbound':
+          soundEngine.cue('alarm', { pan: event.side < 0 ? -0.8 : 0.8 });
+          callout(b.message, now, true);
+          break;
+        case 'support-ready':
+          soundEngine.cue('support-ready');
+          break;
+        case 'overheat':
+          soundEngine.cue('overheat');
+          break;
+        case 'wave-cleared':
+          release();
+          soundEngine.setEngine(0);
+          soundEngine.cue('wave-clear', { delay: 0.25 });
+          break;
+        case 'won':
+          soundEngine.setEngine(0);
+          soundEngine.cue('victory', { delay: 0.3 });
+          break;
+        case 'lost':
+          soundEngine.setEngine(0);
+          soundEngine.cue('defeat', { delay: 0.3 });
+          break;
+      }
+    };
+    /** Per-frame upkeep for cues that depend on time rather than on one event. */
+    const upkeep = (b: PillboxBattle, now: number) => {
+      if (burstOpen && b.time - lastShot > 0.2) {
+        burstOpen = false;
+        soundEngine.cue('tail');
+      }
+      if (b.message !== lastMessage) {
+        lastMessage = b.message;
+        if (!ROUTINE_MESSAGES.has(b.message)) {
+          const shown = cuesRef.current.callout;
+          if (!shown || shown.text !== b.message || shown.until < now)
+            callout(b.message, now);
+        }
+      }
+      const current = cuesRef.current;
+      if (current.feed.length && current.feed[0].until < now)
+        patchCues({ feed: current.feed.filter((item) => item.until >= now) });
+      if (current.damage && current.damage.until < now)
+        patchCues({ damage: null });
+      if (current.callout && current.callout.until < now)
+        patchCues({ callout: null });
+      if (current.banner && current.banner.until < now)
+        patchCues({ banner: null });
+      if (cuesDirty.current) {
+        cuesDirty.current = false;
+        setCues(cuesRef.current);
+      }
+    };
+    const idleEngine = (b: PillboxBattle) => {
+      let level = 0,
+        side = 0;
+      for (const j of b.jeeps)
+        if (j.phase === 'driving' || j.phase === 'unloading') {
+          const near = 1 - Math.min(1, Math.hypot(j.x, j.z) / 170);
+          if (near > level) {
+            level = near;
+            side = pan(j.x);
+          }
+        }
+      soundEngine.setEngine(
+        b.status === 'playing' && level ? 0.25 + level * 0.75 : 0,
+        side,
+      );
+    };
     const blur = () => {
       release();
       if (battle.current.status === 'playing') {
@@ -307,38 +677,8 @@ export default function PillboxGame({
                 held.current ||
                   touchFiring.current ||
                   keys.current.has('Space'),
-              )) {
-                scene.current?.event(event);
-                if (event.type === 'shot') soundEngine.play('fire');
-                if (event.type === 'breach') soundEngine.play('damage');
-                if (event.type === 'grenade-impact')
-                  soundEngine.play('impact', {
-                    distance: 0,
-                    pan: event.x / 12,
-                  });
-                if (
-                  event.type === 'jeep-destroyed' ||
-                  event.type === 'player-blast'
-                )
-                  soundEngine.play('impact', {
-                    distance: Math.min(1, Math.hypot(event.x, event.z) / 140),
-                    pan: event.x / 50,
-                  });
-                if (event.type === 'enemy-fire')
-                  soundEngine.play('fire', {
-                    distance: 0.85,
-                    pan: event.x / 50,
-                  });
-                if (event.type === 'mortar-launch')
-                  soundEngine.play('impact', {
-                    distance: 0.95,
-                    pan: event.x / 50,
-                  });
-                if (event.type === 'wave-cleared') {
-                  release();
-                  soundEngine.setPaused(true);
-                }
-              }
+              ))
+                handle(event, b, now);
               accumulator -= 1 / 60;
             }
           } else {
@@ -362,11 +702,13 @@ export default function PillboxGame({
               ? 'visible'
               : 'hidden';
           }
+          upkeep(b, now);
           if (
             b.status !== before ||
             (b.status === 'playing' && now - lastHud > 65)
           ) {
             publish();
+            idleEngine(b);
             lastHud = now;
           }
           if (b.status === 'playing') frame = requestAnimationFrame(animate);
@@ -456,7 +798,7 @@ export default function PillboxGame({
   const finished = hud.status === 'won' || hud.status === 'lost';
   return (
     <main
-      className={`pillbox-game ${touch ? 'touch-layout' : ''} ${ready ? 'briefing-state' : ''}`}
+      className={`pillbox-game ${touch ? 'touch-layout' : ''} ${ready ? 'briefing-state' : ''} ${steady ? 'pbx-steady' : ''}`}
       ref={root}
       tabIndex={-1}
       aria-label="Stage 4 beach defense"
@@ -500,6 +842,15 @@ export default function PillboxGame({
           if (e.pointerType !== 'touch') held.current = false;
         }}
       />
+      <div className="pbx-vignette" aria-hidden="true" />
+      {playing && cues.damage && (
+        <div
+          key={`flash-${cues.damage.id}`}
+          className={`pbx-hit-flash side-${SIDE_LABEL[cues.damage.side + 1]}`}
+          style={{ opacity: Math.min(1, 0.3 + cues.damage.amount / 12) }}
+          aria-hidden="true"
+        />
+      )}
       <header className="pillbox-header">
         <div className="pillbox-brand">
           <Shield size={20} />
@@ -508,7 +859,17 @@ export default function PillboxGame({
         </div>
         <div className="pillbox-options">
           {!ready && (
-            <span className="pillbox-wave-status">Wave {hud.wave} / 3</span>
+            <span className="pillbox-wave-status">
+              <span>
+                Wave <b>{hud.wave}</b> / 3
+              </span>
+              <span>
+                Hostiles <b>{hud.hostiles}</b>
+              </span>
+              <span>
+                Score <b>{hud.score.toLocaleString('en-US')}</b>
+              </span>
+            </span>
           )}
           {phone && playing && (
             <button
@@ -552,11 +913,104 @@ export default function PillboxGame({
       {playing && (
         <div
           ref={reticleElement}
-          className={`pillbox-crosshair ${hud.overheated ? 'hot' : ''}`}
+          className={`pillbox-crosshair pbx-reticle ${hud.overheated ? 'hot' : hud.heat > 70 ? 'warm' : ''}`}
           aria-hidden="true"
         >
-          <Crosshair size={38} />
+          <svg
+            className="pbx-reticle-svg"
+            viewBox="-32 -32 64 64"
+            width={64}
+            height={64}
+          >
+            <circle className="pbx-reticle-ring" r={21} />
+            <circle
+              className="pbx-reticle-heat"
+              r={21}
+              pathLength={100}
+              strokeDasharray={`${Math.min(100, hud.heat)} 100`}
+              transform="rotate(-90)"
+            />
+            <path
+              className="pbx-reticle-ticks"
+              d="M0-30V-12M0 12V30M-30 0H-12M12 0H30"
+            />
+            <circle className="pbx-reticle-dot" r={1.7} />
+          </svg>
+          <svg
+            ref={hitMarker}
+            className="pbx-hitmarker"
+            viewBox="-32 -32 64 64"
+            width={64}
+            height={64}
+          >
+            <path d="M-19-19L-9-9M19-19L9-9M-19 19L-9 9M19 19L9 9" />
+          </svg>
+          {(hud.overheated || hud.heat > 70) && (
+            <span className="pbx-reticle-note">
+              {hud.overheated ? 'Cooling' : 'Barrel hot'}
+            </span>
+          )}
         </div>
+      )}
+      {playing && cues.banner && (
+        <output key={`banner-${cues.banner.id}`} className="pbx-banner">
+          <strong>{cues.banner.title}</strong>
+          <span>{cues.banner.detail}</span>
+        </output>
+      )}
+      {playing && cues.callout && !cues.banner && (
+        <output
+          key={`callout-${cues.callout.id}`}
+          className={`pbx-callout ${cues.callout.urgent ? 'urgent' : ''}`}
+        >
+          {cues.callout.text}
+        </output>
+      )}
+      {playing && (
+        <ul className="pbx-threats" aria-label="Threats">
+          {hud.close && <li className="critical">Enemy at the wire</li>}
+          {hud.grenadesIn > 0 && (
+            <li className="critical">Grenade in the air</li>
+          )}
+          {hud.mortarsIn > 0 && (
+            <li className="critical">Mortar round incoming</li>
+          )}
+          {hud.windup > 0 && (
+            <li>Grenadier — {SIDE_LABEL[hud.windupSide + 1]}</li>
+          )}
+          {hud.jeep > 0 && (
+            <li>Jeep — {hud.jeepSide < 0 ? 'left' : 'right'} flank</li>
+          )}
+          {hud.mgTeams > 0 && <li>MG team firing</li>}
+          {hud.mortarCrews > 0 && <li>Mortar crew firing</li>}
+        </ul>
+      )}
+      {playing && (
+        <div className="pbx-feed" aria-hidden="true">
+          {hud.streak >= 2 && (
+            <b key={`streak-${hud.streak}`} className="pbx-streak">
+              ×{hud.streak} streak
+            </b>
+          )}
+          {cues.feed.map((item) => (
+            <span key={item.id} className={`pbx-feed-item ${item.tone}`}>
+              {item.label}
+              <b>+{item.points}</b>
+            </span>
+          ))}
+        </div>
+      )}
+      {playing && cues.damage && (
+        <output
+          key={`damage-${cues.damage.id}`}
+          className={`pbx-damage side-${SIDE_LABEL[cues.damage.side + 1]}`}
+        >
+          <b>−{cues.damage.amount}</b>
+          {cues.damage.label}
+          {cues.damage.label !== 'Breach' && (
+            <small>{SIDE_LABEL[cues.damage.side + 1]}</small>
+          )}
+        </output>
       )}
       {ready && !error && (
         <section className="pillbox-briefing">
@@ -567,9 +1021,8 @@ export default function PillboxGame({
             <em>BEACH.</em>
           </h1>
           <p>
-            The Allied landing force has reached shore. Man the German pillbox
-            as the ramps drop and infantry storm the beach. Hold the defense
-            line through three waves in the campaign’s final stand.
+            The landing force has reached shore. Man the pillbox gun and stop
+            three waves of infantry before they reach the wire.
           </p>
           <div className="pillbox-orders">
             <span>
@@ -579,23 +1032,41 @@ export default function PillboxGame({
               <b>01</b> belt-fed machine gun
             </span>
           </div>
-          {touch && (
+          {touch ? (
             <p className="touch-briefing-hint">
               Swipe the beach or the left pad to aim. Lift and swipe again to
               keep moving. Hold Fire with your other thumb for short bursts.
               {phone && ' Tap 2× for a closer look at the landing craft.'}
             </p>
+          ) : (
+            <ul className="pbx-orders-list">
+              <li>
+                <kbd>Mouse</kbd>
+                <span>
+                  Aim, hold the left button to fire. Short bursts keep the
+                  barrel cool; the ring on the sight shows its heat.
+                </span>
+              </li>
+              <li>
+                <kbd>G</kbd>
+                <span>
+                  Rifle grenade at the aim point, out to 115 m. Clears foxholes
+                  and jeeps.
+                </span>
+              </li>
+              <li>
+                <kbd>V</kbd>
+                <span>Strafing run along the aim line, earned by kills.</span>
+              </li>
+              <li>
+                <kbd>!</kbd>
+                <span>
+                  Red rings mark where grenades and mortar rounds will land.
+                  Silence MG teams and mortar crews first.
+                </span>
+              </li>
+            </ul>
           )}
-          <p className="pillbox-hint">
-            Use the mouse to aim and hold the left button to fire. G throws a
-            rifle grenade at your aim point (115 m range); V calls an earned
-            strafing run. Both also have on-screen buttons. Foxholes hold
-            squads: catch them peeking, pin them down, or clear them with a
-            grenade. Watch for smoke-screened rushes, MG teams and mortar crews.
-            Shoot craft gunners or jam ramps to slow the landing. Fire in short
-            bursts. After each wave, choose repairs, a better barrel, or extra
-            grenades.
-          </p>
           <button
             className="pillbox-primary"
             onClick={start}
@@ -635,9 +1106,36 @@ export default function PillboxGame({
             <Shield size={30} />
             <p className="pillbox-eyebrow">WAVE {hud.wave} REPELLED</p>
             <h2>Prepare the position.</h2>
+            <div className="pillbox-result-stats pbx-wave-stats">
+              <span>
+                <b>{hud.waveKills}</b>Stopped
+              </span>
+              <span>
+                <b>
+                  {hud.waveShots
+                    ? Math.round((hud.waveHits / hud.waveShots) * 100)
+                    : 0}
+                  %
+                </b>
+                Accuracy
+              </span>
+              <span>
+                <b>×{hud.waveStreak}</b>Best streak
+              </span>
+              <span>
+                <b>{hud.waveVehicles}</b>Jeeps
+              </span>
+              <span>
+                <b className={hud.waveDamage > 30 ? 'danger' : ''}>
+                  −{hud.waveDamage}
+                </b>
+                Bunker damage
+              </span>
+            </div>
             <p>
-              Choose one benefit for the next assault. Your gun cools and you
-              receive three rifle grenades with every choice.
+              Bunker integrity {hud.health}%. Choose one benefit for the next
+              assault; the gun cools and you draw three rifle grenades either
+              way.
             </p>
             <div className="supply-choices">
               <button onClick={() => resupply('repair')}>
@@ -707,6 +1205,9 @@ export default function PillboxGame({
                   </b>
                   Accuracy
                 </span>
+                <span>
+                  <b>×{hud.bestStreak}</b>Best streak
+                </span>
               </div>
             )}
             <button
@@ -731,25 +1232,39 @@ export default function PillboxGame({
       {!ready && !finished && hud.status !== 'resupply' && (
         <div className="pillbox-tactics">
           <button
+            className={hud.grenadeReady ? '' : 'reloading'}
             onClick={grenade}
-            disabled={!playing || !hud.grenadeAmmo || hud.grenadeCooldown > 0}
+            disabled={!playing || !hud.grenadeAmmo || !hud.grenadeReady}
             aria-label={`Throw rifle grenade, ${hud.grenadeAmmo} remaining`}
           >
             <kbd>G</kbd> Grenade <b>{hud.grenadeAmmo}</b>
           </button>
           <button
+            className={hud.airSupportCharges && !hud.airStrike ? 'charged' : ''}
             onClick={support}
             disabled={
               !playing || !hud.airSupportCharges || Boolean(hud.airStrike)
             }
-            aria-label="Call strafing run"
+            aria-label={
+              hud.airSupportCharges
+                ? 'Call strafing run'
+                : `Strafing run, ${Math.min(SUPPORT_REQUIRED, hud.supportProgress)} of ${SUPPORT_REQUIRED} kills`
+            }
           >
             <kbd>V</kbd>{' '}
             {hud.airStrike
-              ? 'Support inbound'
+              ? 'Inbound'
               : hud.airSupportCharges
-                ? 'Call strafing run'
-                : `Air support ${Math.min(SUPPORT_REQUIRED, hud.supportProgress)}/${SUPPORT_REQUIRED}`}
+                ? 'Strafing run'
+                : 'Air support'}
+            {!hud.airStrike && !hud.airSupportCharges && (
+              <i
+                className="pbx-charge"
+                style={{
+                  ['--charge' as string]: `${Math.min(100, (hud.supportProgress / SUPPORT_REQUIRED) * 100)}%`,
+                }}
+              />
+            )}
           </button>
         </div>
       )}
@@ -785,121 +1300,85 @@ export default function PillboxGame({
           />
         </TouchControls>
       )}
-      {!ready && (
-        <footer className="pillbox-instruments">
-          <section>
-            <label htmlFor="bunker-integrity">BUNKER INTEGRITY</label>
-            <strong className={hud.health <= 40 ? 'danger' : ''}>
+      {!ready && !touch && (
+        <footer className="pbx-gauges">
+          <section className={hud.health <= 40 ? 'danger' : ''}>
+            <span>Bunker</span>
+            <strong>
               {hud.health}
               <small>%</small>
             </strong>
             <meter
+              aria-label="Bunker integrity"
               min={0}
               max={100}
               value={hud.health}
-              id="bunker-integrity"
-              aria-label="Bunker integrity"
             />
           </section>
-          <section className="pillbox-heat">
-            <label htmlFor="barrel-temperature">BARREL TEMPERATURE</label>
-            <strong className={hud.overheated ? 'danger' : ''}>
-              {hud.overheated ? 'COOLING' : hud.heat > 70 ? 'HOT' : 'READY'}
+          <section
+            className={`pbx-heat ${hud.overheated ? 'danger' : hud.heat > 70 ? 'warn' : ''}`}
+          >
+            <span>Barrel</span>
+            <strong>
+              {hud.overheated ? 'Cooling' : hud.heat > 70 ? 'Hot' : 'Ready'}
             </strong>
             <meter
+              aria-label="Barrel temperature"
               min={0}
               max={100}
-              value={hud.heat}
-              id="barrel-temperature"
-              aria-label="Barrel temperature"
-            />
-            <small>
-              {hud.overheated
-                ? 'Let the barrel cool'
-                : 'Short bursts. Unlimited belt.'}
-            </small>
-          </section>
-          <section className="pillbox-aim-controls">
-            <label htmlFor="beach-bearing">TRAVERSE</label>
-            <input
-              id="beach-bearing"
-              type="range"
-              min={AIM_BOUNDS.minX}
-              max={AIM_BOUNDS.maxX}
-              step={0.5}
-              value={hud.aimX}
-              disabled={!playing}
-              onChange={(e) => {
-                pointerAim.current.clear();
-                aimPillbox(
-                  battle.current,
-                  Number(e.target.value),
-                  battle.current.aimZ,
-                );
-                publish();
-              }}
-            />
-            <label htmlFor="beach-range">RANGE</label>
-            <input
-              id="beach-range"
-              type="range"
-              min={-AIM_BOUNDS.maxZ}
-              max={-AIM_BOUNDS.minZ}
-              step={0.5}
-              value={-hud.aimZ}
-              disabled={!playing}
-              onChange={(e) => {
-                pointerAim.current.clear();
-                aimPillbox(
-                  battle.current,
-                  battle.current.aimX,
-                  -Number(e.target.value),
-                );
-                publish();
-              }}
+              value={Math.min(100, hud.heat)}
             />
           </section>
-          <button
-            className={`pillbox-fire ${hud.overheated ? 'hot' : ''}`}
-            disabled={!playing || hud.overheated}
-            onPointerDown={(e) => {
-              held.current = true;
-              e.currentTarget.setPointerCapture(e.pointerId);
-            }}
-            onPointerUp={() => {
-              held.current = false;
-            }}
-            onPointerCancel={() => {
-              held.current = false;
-            }}
-            onLostPointerCapture={() => {
-              held.current = false;
-            }}
-            onKeyDown={(e) => {
-              if (e.code === 'Space' || e.code === 'Enter') {
-                e.preventDefault();
-                held.current = true;
-              }
-            }}
-            onKeyUp={() => {
-              held.current = false;
-            }}
-            onBlur={() => {
-              held.current = false;
-            }}
-          >
-            <Crosshair size={21} />
-            <span>
-              {hud.overheated ? 'Barrel cooling' : 'Hold to fire'}
-              <small>SPACE / PRESS & HOLD</small>
-            </span>
-          </button>
         </footer>
       )}
-      <div className="pillbox-controls">
-        Mouse to aim · Hold left button to fire · Wheel for range <span>G</span>{' '}
-        Grenade <span>V</span> Air support <span>ESC</span> Pause
-      </div>
+      {!ready && !touch && (
+        <div className="pbx-keyboard-aim">
+          <label htmlFor="beach-bearing">Traverse</label>
+          <input
+            id="beach-bearing"
+            type="range"
+            min={AIM_BOUNDS.minX}
+            max={AIM_BOUNDS.maxX}
+            step={0.5}
+            value={hud.aimX}
+            disabled={!playing}
+            onChange={(e) => {
+              pointerAim.current.clear();
+              aimPillbox(
+                battle.current,
+                Number(e.target.value),
+                battle.current.aimZ,
+              );
+              publish();
+            }}
+          />
+          <label htmlFor="beach-range">Range</label>
+          <input
+            id="beach-range"
+            type="range"
+            min={-AIM_BOUNDS.maxZ}
+            max={-AIM_BOUNDS.minZ}
+            step={0.5}
+            value={-hud.aimZ}
+            disabled={!playing}
+            onChange={(e) => {
+              pointerAim.current.clear();
+              aimPillbox(
+                battle.current,
+                battle.current.aimX,
+                -Number(e.target.value),
+              );
+              publish();
+            }}
+          />
+        </div>
+      )}
+      {playing && !touch && (
+        <div className="pillbox-controls pbx-legend">
+          Mouse aim · Hold to fire · Wheel range <span>G</span> Grenade{' '}
+          <span>V</span> Air support <span>ESC</span> Pause
+        </div>
+      )}
     </main>
   );
 }

@@ -30,7 +30,7 @@ A 3D browser game inspired by **Beach-Head** and **Beach-Head II**. Lead the All
       <a href="https://dbbaskette.github.io/BeachHead/"><img src="docs/images/stage-3-air.jpg" width="100%" alt="Stage 3: the German fighter-bomber attacks the approaching Allied landing." /></a>
       <h3>03 / Break the landing</h3>
       <p><strong>GERMAN AIRCRAFT</strong></p>
-      <p>Switch sides. Fly three guided passes, strafe landing craft and place six bombs to disrupt the approaching assault.</p>
+      <p>Switch sides. Fly three guided passes from a chase camera, strafe landing craft and drop four bombs a pass to break up the approaching assault.</p>
     </td>
     <td width="33%" valign="top">
       <a href="https://dbbaskette.github.io/BeachHead/"><img src="docs/images/stage-2-beach.png" width="100%" alt="Stage 4: the German pillbox holds against troops reaching the beach." /></a>
@@ -49,9 +49,9 @@ Actual gameplay captures. All stages keep floating enemy labels, health bars and
 
 [![Hold the Skies gameplay: coastal antiaircraft guns, WWII transports and descending parachutes.](docs/images/stage-2-flak.jpg)](https://dbbaskette.github.io/BeachHead/)
 
-Man a German four-barrel coastal antiaircraft battery through three overlapping raids. Lead twin-engine bombers and transports, interrupt parachute drops, and protect the battery from falling bombs and landed troops. Shells have flight time and gravity; the gun reloads its 80-round magazines automatically.
+Man a German four-barrel coastal antiaircraft battery through three raids. Lead twin-engine bombers and transports, interrupt parachute drops, and protect the battery from falling bombs and landed troops. Shells have flight time and gravity, so each aircraft carries a gold lead mark that turns red when the sight is on it; arrows at the screen edge point to threats outside the view, and a falling bomb can be shot down. Kills build a score streak, the battery is patched up between raids, and the mission ends with a star rating. The gun reloads its 80-round magazines automatically, or early with **R**.
 
-- **Desktop:** mouse or WASD / arrows to aim, hold click / Space to fire, Z for precision sight, Shift for slower keyboard aim, Esc to pause.
+- **Desktop:** mouse or WASD / arrows to aim, hold click / Space to fire, R to reload, right-click or Z for the precision sight, Shift for slower keyboard aim, Esc to pause.
 - **Mobile:** hold and move the left aim pad, hold Fire with the other thumb, or swipe the sky. The optic button narrows the view for precision. Quick taps also fire.
 - Detailed period aircraft, framed glazing, radial engines, propellers, tapered wings, Allied markings, swaying parachutes, impact smoke, falling wrecks, flak clouds, textured gun metal, concrete and sandbags.
 
@@ -71,7 +71,6 @@ Escaping triggers a fourteen-second exterior cinematic across the Normandy landi
 
 [Mission layout, controls and asset provenance](docs/bunker-radio-mission.md).
 
-
 **Desktop:** WASD moves, mouse looks, click fires, R reloads, and Esc pauses. Arrow keys aim in all directions; Space fires and Shift slows aiming. If the browser cannot capture the pointer, drag the view to look. **Mobile:** the left pad walks, the right pad turns and aims, and the separate Fire button shoots. Walk and turn together, or drag the view to look. Tap the ammo counter to reload.
 
 Guards now recognize threats, turn and raise their weapons, react to nearby gunfire, and search the last place they saw you. Hits interrupt their aim; three grounded fall models combine a backward stumble, knee-first buckle and sideways collapse with a firm torso, limited joints and physical settling. Rapid hits accumulate recoil, and later rounds continue to affect the falling body. Rifles fall separately; directional blood spray marks nearby surfaces and impacts raise dust. Grenade blasts can lift bodies into nearby walls. Keyboard-only play uses WASD to move, arrow keys to aim, Space to fire, Shift for fine aim and R to reload. [Behavior and animation details](docs/tunnel-guard-reactions.md). [Fall research and models](docs/grounded-fall-research.md).
@@ -80,11 +79,11 @@ Guards now recognize threats, turn and raise their weapons, react to nearby gunf
 
 ## Stage 6: Breakout
 
-Command a Sherman through a compact Normandy village after the cliff guns fall. Follow the exposed high street or the western orchard lane, crush fences and low walls, and engage rocket crews, antitank guns and an enemy tank. Destroy the demolition post beside the stone bridge before its timer expires, enter the bridge square, then hold for 40 seconds and clear its remaining defenders. The orchard lane has one repair supply point.
+Command a Sherman through a compact Normandy village after the cliff guns fall. Follow the exposed high street or the western orchard lane, crush fences and low walls, and engage rocket crews, antitank guns and an enemy tank. Destroy the demolition post beside the stone bridge before its timer expires, enter the bridge square, then hold for 40 seconds against a counterattack and clear its remaining defenders. The orchard lane has one repair supply point. A compass strip shows the bearing and distance to the objective, arrows mark crews that are aiming at you, and an arc shows where a hit came from.
 
-**Desktop:** WASD drives/steers independently of the turret. Mouse or arrows aim; click / Space fires; Q switches cannon/MG; R repairs damaged components while stationary; Z zooms, C centers the turret, M shows the route map, and Esc pauses. The repair button also starts a cancellable repair. **Mobile:** left pad drives, right pad or a battlefield swipe aims, and the separate Fire button shoots. Dragging on Fire also aims, so one thumb can aim/fire while the other drives. Switch and Repair buttons stay beside the pads.
+**Desktop:** WASD drives/steers independently of the turret. Mouse or arrows aim; click / Space fires; Q switches cannon/MG; R repairs damaged components while stationary; Z or right-click zooms, C centers the turret, M shows the route map, and Esc pauses. The repair button also starts a cancellable repair. **Mobile:** left pad drives, right pad or a battlefield swipe aims, and the separate Fire button shoots. Dragging on Fire also aims, so one thumb can aim/fire while the other drives. Switch and Repair buttons stay beside the pads.
 
-Frontal armor reduces damage; rocket hits can damage a track and enemy tank hits can slow the turret. Repairs take 4.5 seconds and movement or firing interrupts them. Buildings become rubble, tracks and road wheels animate, and recoil, dust, muzzle flashes and wreck smoke respond to combat. No enemy health labels appear in the field of view. Choose Stage 6 directly or continue from a Stage 5 victory; the original four-stage campaign stays separate.
+Frontal armor reduces damage; a rocket into the flank or rear can break a track, which leaves the tank limping at reduced speed, and enemy tank hits can slow the turret. Repairs take 3.5 seconds and movement or firing interrupts them. The mission ends with a scored debrief and a medal. Buildings become rubble, tracks and road wheels animate, and recoil, dust, muzzle flashes and wreck smoke respond to combat. No enemy health labels appear in the field of view. Choose Stage 6 directly or continue from a Stage 5 victory; the original four-stage campaign stays separate.
 
 [Implementation and verification notes](docs/stage-6-breakout.md).
 
@@ -94,9 +93,9 @@ Frontal armor reduces damage; rocket hits can damage a track and enemy tank hits
 
 **PLAYABLE · GUIDED FIGHTER-BOMBER MISSION**
 
-Fly three automatic attack passes across the bay, along the beach and against the striped command transport. Control your bank and altitude, strafe with twin guns and choose where to spend **six bombs for the entire mission**. Destroy the command transport and survive the exit to win. Shore flak commits to a point when fired: change your line after launch, or silence the batteries before later passes.
+Fly three automatic attack passes across the bay, along the beach and against the striped command transport. The route and altitude fly themselves: **point where you want to go** and the aircraft slides and banks toward the sight while the guns converge on it. The racks are reloaded with **four bombs for every pass**. Destroy the command transport and survive the exit to win. Shore flak commits to a point when fired and marks it with a red ring at flight level: slide out of the ring before the fuse runs down, or silence the batteries before later passes.
 
-The circular crosshair follows the guns; the amber ring shows where a bomb released now would land. Bombs inherit your movement and fall under gravity. Moving craft still require a lead. Smoke, sinking wrecks, interrupted unloading and surviving defenses persist between passes. A full mission lasts about **2½ minutes**.
+The crosshair is the gun sight and snaps onto a target it is nearly touching. The ring on the ground shows where a bomb released now would land: it turns red, reads **DROP** and sounds a tone when a target is inside the blast. Kills in quick succession build a streak worth up to double score. The default view is a chase camera behind the aircraft; **C** switches to the cockpit. Smoke, sinking wrecks, interrupted unloading and surviving defenses persist between passes. A full mission lasts about **2½ minutes**.
 
 [Validation and measured limits](docs/stage-3-validation.md) · [Flight and asset notes](docs/air-assets.md) · [Remaining playtest work](https://github.com/dbbaskette/BeachHead/issues/12)
 
@@ -106,17 +105,17 @@ The circular crosshair follows the guns; the amber ring shows where a bomb relea
 
 | Action | Stage 1 — Naval battle | Stage 3 — Air assault | Stage 4 — Beach defense |
 | --- | --- | --- | --- |
-| Aim / fly | Mouse; WASD / arrows | Move mouse; WASD / arrows | Mouse; WASD / arrows |
+| Aim / fly | Mouse; WASD / arrows | Point with the mouse; WASD / arrows | Mouse; WASD / arrows |
 | Fire guns | Hold left mouse or Space | Hold left mouse or **F** | Hold left mouse or Space |
-| Range / altitude | Mouse wheel; W/S | Mouse up/down; W/S or up/down arrows | Mouse wheel; W/S |
-| Fine control | Shift / right mouse | **Shift** | Small pointer movements |
-| Special actions | Z: optic · Tab: target | **Space / right click: drop one bomb** | G: grenade · V: air support |
+| Range / altitude | Mouse wheel; W/S | Automatic cruise height | Mouse wheel; W/S |
+| Fine control | Shift / right mouse | Aim assist near targets | Small pointer movements |
+| Special actions | Z: optic · Tab: target | **Space / right click: drop one bomb** · C: chase / cockpit view | G: grenade · V: air support |
 | Pause | Escape / pause button | Escape / pause button | Escape / pause button |
 | Leave the mission | Main menu / pause menu | Main menu / pause menu | Main menu / pause menu |
 
 All stages have visible controls, mute and reduced-motion support. Leaving the tab pauses combat. Focused buttons retain normal keyboard behavior.
 
-**Phones and tablets:** the game automatically switches to touch controls with a clear central view. In Stage 1, gently move and hold the left pad to aim; hold Fire to shoot again after reloading, tap the target readout to cycle ships, and tap the optic for a closer view. In Stage 3, the left pad controls bank and altitude, the right button fires the guns, and the separate Bomb button releases one bomb. You can also drag the sky to steer. Pause opens the route back to the menu. In Stage 4, swipe the left pad to aim: the sight stops when your thumb stops. Lift and swipe again to keep moving. Hold Fire with your other thumb, use short bursts, and tap the grenade / air-support buttons beside the controls (above them in portrait). Both thumbs work independently, and dragging the battlefield also adjusts aim without firing.
+**Phones and tablets:** the game automatically switches to touch controls with a clear central view. In Stage 1, gently move and hold the left pad to aim; hold Fire to shoot again after reloading, tap the target readout to cycle ships, and tap the optic for a closer view. In Stage 3, push the left pad or drag anywhere on the view to move the sight and the aircraft follows it; the guns fire by themselves while the sight is locked on a target (or hold Strafe), and the separate Bomb button releases one bomb when the ground ring turns red. Pause opens the route back to the menu. In Stage 4, swipe the left pad to aim: the sight stops when your thumb stops. Lift and swipe again to keep moving. Hold Fire with your other thumb, use short bursts, and tap the grenade / air-support buttons beside the controls (above them in portrait). Both thumbs work independently, and dragging the battlefield also adjusts aim without firing.
 
 Portrait and landscape are supported; landscape offers the widest view. Menus scroll on small screens, controls respect screen notches, and rotating or leaving the app pauses combat. Mobile rendering uses a lower pixel-density cap and shadow resolution. Device performance and touch feel still depend on the browser and hardware.
 
@@ -139,7 +138,9 @@ Portrait and landscape are supported; landscape offers the widest view. Menus sc
 - Stop reinforcement jeeps before they unload, silence craft gunners, and damage ramps to delay the landing. Watch for grenade throws and mortar or MG crews.
 - G throws a rifle grenade toward your aim point, up to 115 m. V calls earned air support along the aimed line. Both actions also have buttons.
 - After each wave, choose bunker repair, an improved barrel or extra grenades. Hold through three waves; retry starts Stage 4 again.
-- Enemy labels, health bars, setup timers and hit reports are intentionally absent from the battlefield.
+- Red rings on the sand mark where a grenade or mortar round will land. Chips at the edge of the view call out jeeps, MG teams and mortar crews by flank, and a note names what just hit the bunker and from which side.
+- Kills build a streak that adds to the score; the reticle confirms hits and shows barrel heat.
+- Enemy labels and health bars are intentionally absent from the battlefield itself.
 
 [Detailed combat rules and tuning](docs/stage-2-threats.md)
 

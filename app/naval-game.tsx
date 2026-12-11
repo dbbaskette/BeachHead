@@ -1,6 +1,7 @@
 'use client';
 import { assetUrl } from '@/lib/asset-url';
 import { TouchControls, useTouchLayout } from './touch-controls';
+import './naval.css';
 import { TouchDrag, type TouchAxis } from '@/lib/touch-input';
 import { mouseAimDelta, mouseWheelRange } from '../lib/naval/mouse-aim';
 import { useEffect, useRef, useState } from 'react';
@@ -46,6 +47,14 @@ const bearing = (x: number, z: number) => (Math.atan2(x, -z) * 180) / Math.PI;
 const number = (n: number) => Math.round(n).toLocaleString('en-US');
 const time = (n: number) =>
   `${String(Math.floor(n / 60)).padStart(2, '0')}:${String(Math.floor(n % 60)).padStart(2, '0')}`;
+/** Restarts a one-shot CSS animation class on an element. */
+function pulse(element: HTMLElement | null, name: string) {
+  if (!element) return;
+  element.classList.remove(name);
+  void element.offsetWidth;
+  element.classList.add(name);
+}
+
 export default function NavalGame({
   onContinue,
   onPractice,
@@ -88,6 +97,9 @@ export default function NavalGame({
   const redrawRef = useRef<() => void>(() => {});
   const lastHudDigest = useRef<Record<string, unknown> | null>(null);
   const reticleElement = useRef<HTMLDivElement>(null);
+  const damageFlash = useRef<HTMLDivElement>(null);
+  const incoming = useRef<HTMLOutputElement>(null);
+  const incomingTimer = useRef(0);
   const mousePoint = useRef<{ x: number; y: number } | null>(null);
   const mouseFiring = useRef(false);
   const touch = useTouchLayout();
@@ -402,7 +414,30 @@ export default function NavalGame({
                     ),
                     distance: Math.min(1, Math.hypot(event.x, event.z) / 1600),
                   });
-                if (event.type === 'damaged') audio.current?.play('damage');
+                if (event.type === 'damaged') {
+                  audio.current?.play('damage');
+                  pulse(damageFlash.current, 'hit');
+                }
+                // Reticle confirms a strike; the edge banner names who is shooting back.
+                if (event.type === 'hit')
+                  pulse(reticleElement.current, 'struck');
+                if (event.type === 'sunk')
+                  pulse(reticleElement.current, 'sunk');
+                if (event.type === 'enemy-fired' && incoming.current) {
+                  const ship = b.ships.find((s) => s.id === event.shipId),
+                    shell = b.shells.find((s) => s.id === event.shellId);
+                  incoming.current.textContent = `Incoming fire · ${ship?.name ?? 'enemy'}`;
+                  pulse(incoming.current, 'show');
+                  incoming.current.style.setProperty(
+                    '--flight',
+                    `${shell?.duration ?? 4}s`,
+                  );
+                  window.clearTimeout(incomingTimer.current);
+                  incomingTimer.current = window.setTimeout(
+                    () => incoming.current?.classList.remove('show'),
+                    (shell?.duration ?? 4) * 1000 + 300,
+                  );
+                }
               }
             }
             if (b.status !== before) publish();
@@ -699,8 +734,11 @@ export default function NavalGame({
         <div ref={reticleElement} className="aim-reticle" aria-hidden="true">
           <span />
           <i />
+          <em />
         </div>
       )}
+      <div ref={damageFlash} className="naval-damage" aria-hidden="true" />
+      {playing && <output ref={incoming} className="naval-incoming" />}
       {ready && !error && (
         <section className="briefing main-menu" aria-label="Main menu">
           <div className="main-menu-intro">

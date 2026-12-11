@@ -17,6 +17,7 @@ import {
   ZoomIn,
   Move,
   Wrench,
+  Medal,
   Map as MapIcon,
 } from 'lucide-react';
 import { useTouchLayout } from './touch-controls';
@@ -32,8 +33,19 @@ import {
   stepTank,
   aimTank,
   objective,
+  objectivePoint,
+  relativeBearing,
+  debrief,
+  angle,
+  CANNON_RELOAD,
+  REPAIR_TIME,
+  HOLD_TIME,
+  DEMOLITION_TIME,
+  KILL_SCORE,
   type TankState,
+  type TankEvent,
 } from '@/lib/tank/simulation';
+import { SUPPLY, type EnemyKind } from '@/lib/tank/map';
 import { TankAudio } from '@/lib/tank/audio';
 import { settings, useSettings } from '@/lib/settings';
 import { shallowEqual } from '@/lib/hud-utils';
@@ -49,6 +61,28 @@ type HouseSummary = {
   health: number;
 };
 const EMPTY_HOUSES: HouseSummary[] = [];
+const ENEMY_NAME: Record<EnemyKind, string> = {
+  rocket: 'Rocket crew',
+  gun: 'Anti-tank gun',
+  tank: 'Panzer',
+  demolition: 'Demolition post',
+};
+const COMPASS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+/** Pixels of compass strip per degree of traverse. */
+const COMPASS_SCALE = 3;
+const THREAT_SLOTS = 4;
+const HIT_SLOTS = 3;
+type Banner = { id: number; title: string; detail: string; alert: boolean };
+type Kill = { id: number; text: string; score: number };
+type Summary = ReturnType<typeof debrief> & {
+  kills: number;
+  health: number;
+  buildings: number;
+  crushed: number;
+  hitsTaken: number;
+};
+const clock = (seconds: number) =>
+  `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
 
 const read = (s: TankState, includeHouses: boolean) => ({
   status: s.status,
@@ -60,17 +94,17 @@ const read = (s: TankState, includeHouses: boolean) => ({
   turretDamage: s.turretDamage,
   repair: s.repair,
   objective: objective(s),
-  demolition: s.demolition,
+  demolition: Math.ceil(s.demolition),
+  hold: Math.floor(s.hold),
+  score: s.score,
   phase: s.phase,
   reason: s.reason,
   kills: s.kills,
-  x: s.x,
-  z: s.z,
-  yaw: s.yaw,
-  turret: s.turret,
-  speed: s.speed,
+  // The map marker only needs coarse position; finer values would re-render for nothing.
+  x: includeHouses ? Math.round(s.x) : 0,
+  z: includeHouses ? Math.round(s.z) : 0,
+  yaw: includeHouses ? Math.round(s.yaw * 20) / 20 : 0,
   supplied: s.supplied,
-  time: s.time,
   houses: includeHouses
     ? s.cover
         .filter((c) => c.kind === 'house')
@@ -84,6 +118,29 @@ const read = (s: TankState, includeHouses: boolean) => ({
         }))
     : EMPTY_HOUSES,
 });
+/** Resolve the imperative HUD's elements once per mount of the playing overlay. */
+function collectHud(root: HTMLElement) {
+  const one = <E extends Element = HTMLElement>(name: string) =>
+    root.querySelector(`[data-hud="${name}"]`) as unknown as E;
+  const all = (name: string) =>
+    Array.from(root.querySelectorAll<HTMLElement>(`[data-hud="${name}"]`));
+  return {
+    root,
+    /** Half the compass width in pixels, less room for the marker itself. */
+    half: (one('strip').parentElement?.clientWidth ?? 300) / 2 - 12,
+    strip: one('strip'),
+    goal: one('goal'),
+    range: one('range'),
+    supply: one('supply'),
+    reticle: one('reticle'),
+    ring: one<SVGCircleElement>('ring'),
+    vignette: one('vignette'),
+    threats: all('threat'),
+    hits: all('hit'),
+    cue: (root.parentElement?.querySelector('[data-hud-cue]') ??
+      root) as HTMLElement,
+  };
+}
 export default function TankGame({ onReturn }: { onReturn: () => void }) {
   const root = useRef<HTMLElement>(null),
     host = useRef<HTMLDivElement>(null),
@@ -105,9 +162,25 @@ export default function TankGame({ onReturn }: { onReturn: () => void }) {
       move: { x: 0, y: 0 },
       aim: { x: 0, y: 0 },
     }),
-    [repairing, setRepairing] = useState(false);
+    [repairing, setRepairing] = useState(false),
+    [banner, setBanner] = useState<Banner | null>(null),
+    [kills, setKills] = useState<Kill[]>([]),
+    [summary, setSummary] = useState<Summary | null>(null);
+  const hudRoot = useRef<HTMLDivElement>(null),
+    serial = useRef(0),
+    seen = useRef(new Set<string>()),
+    marks = useRef({
+      hit: 0,
+      kill: 0,
+      ready: 0,
+      flash: 0,
+      hits: Array.from({ length: HIT_SLOTS }, () => ({ bearing: 0, until: 0 })),
+      next: 0,
+    });
   const { muted, reducedMotion: steady } = useSettings();
   const touch = useTouchLayout();
+  const touchHint = useRef(false);
+  const hudParts = useRef<ReturnType<typeof collectHud> | null>(null);
   const mapRef = useRef(false);
   const wakeRef = useRef<() => void>(() => {});
   const redrawRef = useRef<() => void>(() => {});
@@ -131,6 +204,175 @@ export default function TankGame({ onReturn }: { onReturn: () => void }) {
     }
     lastHudRef.current = next;
     setHud(next);
+  };
+  /** Short-lived headline: phase changes, warnings and the first sight of a threat. */
+  const announce = (title: string, detail = '', alert = false) => {
+    const id = ++serial.current;
+    setBanner({ id, title, detail, alert });
+    window.setTimeout(
+      () => setBanner((cur) => (cur?.id === id ? null : cur)),
+      alert ? 3200 : 4200,
+    );
+  };
+  const once = (key: string, title: string, detail = '', alert = false) => {
+    if (seen.current.has(key)) return;
+    seen.current.add(key);
+    announce(title, detail, alert);
+  };
+  /** React to what the simulation just did, before the renderer clears the queue. */
+  const notice = (e: TankEvent, s: TankState) => {
+    const now = performance.now(),
+      m = marks.current;
+    if (e.target && e.kill) {
+      m.kill = now + 480;
+      const id = ++serial.current;
+      setKills((cur) => [
+        ...cur.slice(-2),
+        {
+          id,
+          text: `${ENEMY_NAME[e.target!]} destroyed`,
+          score: KILL_SCORE[e.target!],
+        },
+      ]);
+      window.setTimeout(
+        () => setKills((cur) => cur.filter((k) => k.id !== id)),
+        2800,
+      );
+    } else if (e.target) m.hit = now + 170;
+    else if (e.kind === 'reloaded') m.ready = now + 320;
+    else if (e.kind === 'damage' || e.kind === 'ricochet') {
+      const slot = m.hits[m.next++ % HIT_SLOTS];
+      slot.bearing = e.bearing ?? s.yaw;
+      slot.until = now + 1600;
+      m.flash = now + 520;
+      if (s.track)
+        once(
+          'track',
+          'Track hit',
+          touchHint.current
+            ? 'Stop and tap Repair'
+            : 'Stop and hold R to repair',
+          true,
+        );
+      else if (s.turretDamage)
+        once(
+          'turret',
+          'Turret ring damaged',
+          touchHint.current
+            ? 'Traverse is slow — stop and tap Repair'
+            : 'Traverse is slow — stop and hold R',
+          true,
+        );
+      else if (e.kind === 'ricochet')
+        once('bounce', 'Ricochet', 'Frontal armour turned the shot');
+    } else if (e.kind === 'warning')
+      once(
+        `spot-${e.source}`,
+        e.source === 'rocket'
+          ? 'Rocket crew taking aim'
+          : e.source === 'tank'
+            ? 'Enemy armour ahead'
+            : 'Anti-tank gun ranging',
+        e.source === 'rocket'
+          ? 'Watch for the glint — keep moving or knock them out'
+          : 'Keep your front armour toward it',
+        true,
+      );
+    else if (e.kind === 'secure')
+      announce('Demolition post destroyed', 'Move into the bridge square');
+    else if (e.kind === 'wave')
+      announce(
+        e.strength >= 2 ? 'Counterattack' : 'Hold the bridge',
+        e.strength >= 2
+          ? 'Armour is coming down to the far bank'
+          : 'Defenders on the far bank — the infantry are coming up',
+        e.strength >= 2,
+      );
+    else if (e.kind === 'repair')
+      announce(
+        e.strength >= 2 ? 'Supplies taken aboard' : 'Repairs complete',
+        e.strength >= 2 ? 'Armour patched' : '',
+      );
+  };
+  /** Per-frame HUD: transforms and attributes only, so React stays out of the loop. */
+  const paint = (s: TankState) => {
+    const root = hudRoot.current;
+    if (!root) return;
+    const now = performance.now(),
+      m = marks.current,
+      ui =
+        hudParts.current?.root === root
+          ? hudParts.current
+          : (hudParts.current = collectHud(root));
+    const heading = ((s.turret * 180) / Math.PI + 360) % 360;
+    ui.strip.style.transform = `translateX(${-(heading + 360) * COMPASS_SCALE}px)`;
+    const goal = objectivePoint(s),
+      rel = (relativeBearing(s, goal) * 180) / Math.PI,
+      range = Math.hypot(goal.x - s.x, goal.z - s.z);
+    const edge = ui.half / COMPASS_SCALE;
+    const shown = Math.max(-edge, Math.min(edge, rel));
+    ui.goal.style.transform = `translateX(${shown * COMPASS_SCALE}px)`;
+    const off = rel < -edge ? 'left' : rel > edge ? 'right' : '';
+    if (ui.goal.dataset.off !== off) ui.goal.dataset.off = off;
+    const label = `${Math.round(range / 5) * 5} m`;
+    if (ui.range.textContent !== label) ui.range.textContent = label;
+    const side =
+      Math.abs(rel) < 12
+        ? 'ahead'
+        : Math.abs(rel) > 140
+          ? 'behind'
+          : rel < 0
+            ? 'left'
+            : 'right';
+    if (ui.cue.dataset.side !== side) ui.cue.dataset.side = side;
+    const supplyRel = (relativeBearing(s, SUPPLY) * 180) / Math.PI;
+    const wantSupply =
+      !s.supplied && s.health < 75 && Math.abs(supplyRel) < edge;
+    ui.supply.style.opacity = wantSupply ? '1' : '0';
+    if (wantSupply)
+      ui.supply.style.transform = `translateX(${supplyRel * COMPASS_SCALE}px)`;
+    // Crews that have drawn a bead: an arrow on the ring toward each, hotter as they fire.
+    let slot = 0;
+    for (const e of s.enemies) {
+      if (slot >= THREAT_SLOTS) break;
+      if (e.warning <= 0 || e.health <= 0) continue;
+      const el = ui.threats[slot++];
+      el.style.opacity = '1';
+      el.style.transform = `rotate(${relativeBearing(s, e)}rad)`;
+      const hot = e.warning < 0.8 ? '1' : '';
+      if (el.dataset.hot !== hot) el.dataset.hot = hot;
+    }
+    while (slot < THREAT_SLOTS) ui.threats[slot++].style.opacity = '0';
+    for (let i = 0; i < HIT_SLOTS; i++) {
+      const hit = m.hits[i],
+        el = ui.hits[i];
+      const left = hit.until - now;
+      if (left <= 0) {
+        if (el.style.opacity !== '0') el.style.opacity = '0';
+        continue;
+      }
+      el.style.opacity = String(Math.min(1, left / 700));
+      el.style.transform = `rotate(${angle(hit.bearing - s.turret)}rad)`;
+    }
+    const load =
+      s.weapon === 'cannon' ? 1 - s.reload / CANNON_RELOAD : 1 - s.heat;
+    ui.ring.style.strokeDashoffset = String(
+      100 - Math.max(0, Math.min(1, load)) * 100,
+    );
+    const state =
+      now < m.kill
+        ? 'kill'
+        : now < m.hit
+          ? 'hit'
+          : now < m.ready
+            ? 'ready'
+            : s.weapon === 'cannon' && s.reload > 0
+              ? 'loading'
+              : '';
+    if (ui.reticle.dataset.state !== state) ui.reticle.dataset.state = state;
+    const low = s.health < 30 ? 0.3 + 0.2 * Math.sin(now / 160) : 0;
+    const flash = Math.max(0, (m.flash - now) / 520);
+    ui.vignette.style.opacity = String(Math.max(low, flash * 0.9));
   };
   const setMapOpen = (next: boolean) => {
     mapRef.current = next;
@@ -177,7 +419,12 @@ export default function TankGame({ onReturn }: { onReturn: () => void }) {
     clear();
     if (retry || battle.current.status === 'ready') {
       battle.current = createTank();
-      scene.current?.reset();
+      scene.current?.reset(battle.current);
+      seen.current.clear();
+      marks.current.hits.forEach((h) => (h.until = 0));
+      setKills([]);
+      setBanner(null);
+      setSummary(null);
     }
     battle.current.status = 'playing';
     audio.current?.start();
@@ -339,15 +586,49 @@ export default function TankGame({ onReturn }: { onReturn: () => void }) {
         }
       }
       const before = s.status;
+      const wasLate = s.demolition;
       stepTank(s, dt, input);
-      for (const e of s.events) audio.current?.play(e, s);
-      audio.current?.update(s);
+      for (const e of s.events) {
+        audio.current?.play(e, s);
+        notice(e, s);
+      }
+      audio.current?.update(
+        s,
+        Math.max(Math.abs(input.drive), Math.abs(input.steer) * 0.6),
+      );
+      if (s.phase === 'advance') {
+        if (wasLate === DEMOLITION_TIME && s.demolition < DEMOLITION_TIME)
+          once(
+            'fuse',
+            'The engineers are wiring the bridge',
+            `${clock(DEMOLITION_TIME)} to reach the demolition post`,
+            true,
+          );
+        for (const mark of [60, 30])
+          if (wasLate > mark && s.demolition <= mark)
+            announce(
+              `${mark} seconds to demolition`,
+              'Knock out the post by the bridge',
+              true,
+            );
+      }
       if (before !== s.status) {
         clear();
         audio.current?.setPaused(true);
+        if (s.status === 'lost') audio.current?.stinger('lose');
+        if (s.status === 'won' || s.status === 'lost')
+          setSummary({
+            ...debrief(s),
+            kills: s.kills,
+            health: Math.ceil(s.health),
+            buildings: s.stats.buildings,
+            crushed: s.stats.crushed,
+            hitsTaken: s.stats.hitsTaken,
+          });
         publish();
       }
       scene.current?.render(s, zoomRef.current, reduced.current);
+      paint(s);
       if (s.status === 'playing') {
         publishTime += dt;
         if (publishTime > 0.1) {
@@ -379,7 +660,18 @@ export default function TankGame({ onReturn }: { onReturn: () => void }) {
             pause();
           },
         );
-        scene.current.onResize = redraw;
+        const fit = () =>
+          root.current?.style.setProperty(
+            '--aim-y',
+            `${(scene.current?.aimY ?? 0.5) * 100}%`,
+          );
+        scene.current.onResize = () => {
+          hudParts.current = null;
+          fit();
+          redraw();
+        };
+        fit();
+        scene.current.onFlyover = () => audio.current?.flyover();
         setLoaded(true);
       })
       .catch(() =>
@@ -413,6 +705,9 @@ export default function TankGame({ onReturn }: { onReturn: () => void }) {
     reduced.current = steady;
     redrawRef.current();
   }, [steady]);
+  useEffect(() => {
+    touchHint.current = touch;
+  }, [touch]);
   const playing = hud.status === 'playing',
     finished = hud.status === 'won' || hud.status === 'lost';
   const routeMap =
@@ -478,7 +773,10 @@ export default function TankGame({ onReturn }: { onReturn: () => void }) {
           className="tank-look"
           aria-label="Drag battlefield to aim"
           onContextMenu={(e) => e.preventDefault()}
-          onPointerDown={(e) => begin('look', e)}
+          onPointerDown={(e) => {
+            if (e.button === 2) toggleZoom();
+            else begin('look', e);
+          }}
           onPointerEnter={(e) => {
             mousePoint.current = { x: e.clientX, y: e.clientY };
           }}
@@ -552,18 +850,84 @@ export default function TankGame({ onReturn }: { onReturn: () => void }) {
       </header>
       {playing && (
         <>
-          <div className="tank-objective">
-            <span>{hud.objective}</span>
-            {hud.phase === 'advance' && hud.demolition < 240 && (
-              <b>{Math.ceil(hud.demolition)}s to demolition</b>
-            )}
+          <div ref={hudRoot} className="tank-hud" aria-hidden="true">
+            <div className="tank-vignette" data-hud="vignette" />
+            <div className="tank-compass">
+              <div className="tank-compass-window">
+                <div className="tank-compass-strip" data-hud="strip">
+                  {Array.from({ length: 72 }, (_, i) => (
+                    <span
+                      key={i}
+                      className={i % 3 ? '' : 'tank-compass-major'}
+                      style={{ left: i * 15 * COMPASS_SCALE }}
+                    >
+                      {i % 3 ? '' : COMPASS[(i / 3) % 8]}
+                    </span>
+                  ))}
+                </div>
+              </div>
+              <i className="tank-compass-supply" data-hud="supply" />
+              <i className="tank-compass-goal" data-hud="goal">
+                <b data-hud="range" />
+              </i>
+              <i className="tank-compass-lubber" />
+            </div>
+            <div className="tank-reticle" data-hud="reticle">
+              <svg viewBox="-40 -40 80 80">
+                <circle className="tank-ring-track" r="31" />
+                <circle
+                  className="tank-ring"
+                  data-hud="ring"
+                  r="31"
+                  pathLength="100"
+                />
+              </svg>
+              <i />
+              <i />
+              <i />
+              <i />
+              <b />
+              {Array.from({ length: THREAT_SLOTS }, (_, i) => (
+                <em key={`t${i}`} className="tank-threat" data-hud="threat" />
+              ))}
+              {Array.from({ length: HIT_SLOTS }, (_, i) => (
+                <em key={`h${i}`} className="tank-hit" data-hud="hit" />
+              ))}
+            </div>
           </div>
-          <div className="tank-reticle" aria-hidden="true">
-            <i />
-            <i />
+          <div
+            className={`tank-objective ${hud.phase === 'advance' && hud.demolition < 60 ? 'tank-urgent' : ''}`}
+          >
+            <span className="tank-cue" data-hud-cue="">
+              <i />
+            </span>
+            <span>{hud.objective}</span>
+            {hud.phase === 'advance' && hud.demolition < DEMOLITION_TIME && (
+              <b>{clock(hud.demolition)} to demolition</b>
+            )}
+            {hud.phase === 'hold' && (
+              <meter min="0" max={HOLD_TIME} value={hud.hold} />
+            )}
+            <em>{hud.score.toLocaleString('en-US')} pts</em>
+          </div>
+          {banner && (
+            <output
+              key={banner.id}
+              className={`tank-banner ${banner.alert ? 'tank-banner-alert' : ''}`}
+            >
+              <b>{banner.title}</b>
+              {banner.detail && <span>{banner.detail}</span>}
+            </output>
+          )}
+          <div className="tank-feed" aria-live="polite">
+            {kills.map((k) => (
+              <p key={k.id}>
+                {k.text} <b>+{k.score}</b>
+              </p>
+            ))}
           </div>
           <div className="tank-status">
-            <div>
+            <div className={hud.health < 30 ? 'tank-low' : ''}>
               <small>Armor</small>
               <b>{hud.health}%</b>
               <meter min="0" max="100" value={hud.health} />
@@ -572,11 +936,23 @@ export default function TankGame({ onReturn }: { onReturn: () => void }) {
               <small>
                 {hud.weapon === 'cannon' ? '75 mm cannon' : 'Coaxial MG'}
               </small>
-              <b>{hud.reload > 0.12 ? `${hud.reload.toFixed(1)}s` : 'Ready'}</b>
+              <b>
+                {hud.weapon === 'mg'
+                  ? hud.heat > 0.97
+                    ? 'Overheated'
+                    : 'Ready'
+                  : hud.reload > 0.12
+                    ? `Loading ${hud.reload.toFixed(1)}s`
+                    : 'Ready'}
+              </b>
               <meter
                 min="0"
                 max="1"
-                value={hud.weapon === 'mg' ? hud.heat : 1 - hud.reload / 3.6}
+                value={
+                  hud.weapon === 'mg'
+                    ? hud.heat
+                    : 1 - hud.reload / CANNON_RELOAD
+                }
               />
             </div>
             <div
@@ -587,7 +963,7 @@ export default function TankGame({ onReturn }: { onReturn: () => void }) {
                 {hud.turretDamage ? 'Turret damaged' : 'Turret ready'}
               </span>
               {hud.repair > 0 && (
-                <b>Repairing · {Math.ceil(4.5 - hud.repair)}s</b>
+                <b>Repairing · {Math.ceil(REPAIR_TIME - hud.repair)}s</b>
               )}
             </div>
           </div>
@@ -611,8 +987,8 @@ export default function TankGame({ onReturn }: { onReturn: () => void }) {
           </div>
           {!touch && (
             <div className="tank-key-help">
-              WASD drive · Mouse / arrows aim · Click / Space fire · Z sight · C
-              center turret · M map
+              WASD drive · Mouse / arrows aim · Click / Space fire · Q weapon ·
+              Z / right-click sight · C center turret · M map
             </div>
           )}
           {touch && (
@@ -718,11 +1094,52 @@ export default function TankGame({ onReturn }: { onReturn: () => void }) {
                   </p>
                 </>
               )}
-              {finished && (
-                <p>
-                  {hud.kills} positions neutralized ·{' '}
-                  {Math.floor(hud.time / 60)}m {Math.floor(hud.time % 60)}s
-                </p>
+              {finished && summary && (
+                <div className="tank-debrief">
+                  {summary.medal && (
+                    <p className="tank-medal">
+                      <Medal />
+                      <span>
+                        <small>Awarded</small>
+                        {summary.medal}
+                      </span>
+                    </p>
+                  )}
+                  <dl>
+                    <div>
+                      <dt>Score</dt>
+                      <dd>{summary.score.toLocaleString('en-US')}</dd>
+                    </div>
+                    <div>
+                      <dt>Time</dt>
+                      <dd>{clock(summary.time)}</dd>
+                    </div>
+                    <div>
+                      <dt>Positions destroyed</dt>
+                      <dd>{summary.kills}</dd>
+                    </div>
+                    <div>
+                      <dt>Gunnery</dt>
+                      <dd>{Math.round(summary.accuracy * 100)}%</dd>
+                    </div>
+                    <div>
+                      <dt>Armor left</dt>
+                      <dd>{summary.health}%</dd>
+                    </div>
+                    <div>
+                      <dt>Hits taken</dt>
+                      <dd>{summary.hitsTaken}</dd>
+                    </div>
+                    <div>
+                      <dt>Houses levelled</dt>
+                      <dd>{summary.buildings}</dd>
+                    </div>
+                    <div>
+                      <dt>Flattened</dt>
+                      <dd>{summary.crushed}</dd>
+                    </div>
+                  </dl>
+                </div>
               )}
               <div className="tank-brief-actions">
                 {!error && (

@@ -4,6 +4,8 @@ import {
   PASS_SECONDS,
   SPEED,
   CENTERS,
+  CRUISE_ALTITUDE,
+  BOMBS_PER_PASS,
   distance,
 } from './flight';
 import {
@@ -19,6 +21,8 @@ import {
   releaseBomb,
 } from './weapons';
 import { NEUTRAL, type AirBattle, type AirEvent, type AirInput } from './types';
+/** Peak damage of a burst centered on the aircraft; it falls away to nothing at 25 m. */
+export const FLAK_DAMAGE = 6;
 export function createAirBattle(): AirBattle {
   return {
     status: 'ready',
@@ -28,7 +32,7 @@ export function createAirBattle(): AirBattle {
     time: 0,
     aircraft: createAircraft(),
     health: 100,
-    bombs: 6,
+    bombs: BOMBS_PER_PASS,
     released: 0,
     bombCooldown: 0,
     bombHeld: false,
@@ -40,6 +44,9 @@ export function createAirBattle(): AirBattle {
     score: 0,
     destroyed: 0,
     deniedCargo: 0,
+    streak: 0,
+    streakUntil: 0,
+    bestStreak: 0,
     targets: createTargets(),
     projectiles: [],
     flak: [],
@@ -76,9 +83,11 @@ export function stepAir(
   }
   const firing = b.phase === 'attack' && input.fire && !b.overheated;
   if (firing && b.gunCooldown === 0) {
-    const solutions = gunSolutions(b.aircraft);
+    // A repeating four-shot pattern walks the burst around the aim point.
+    const walk = b.aircraft.aim ? ((b.shots / 2) % 4) - 1.5 : 0;
+    const solutions = gunSolutions(b.aircraft, b.aircraft.aim, walk * 0.0035);
     b.gunCooldown = 0.12;
-    b.heat = Math.min(100, b.heat + 4.7);
+    b.heat = Math.min(100, b.heat + 3.3);
     b.shots += 2;
     for (const s of solutions)
       b.projectiles.push({
@@ -93,7 +102,7 @@ export function stepAir(
     events.push({ type: 'guns', points: solutions.map((s) => s.origin) });
     if (b.heat >= 100) b.overheated = true;
   }
-  if (!firing) b.heat = Math.max(0, b.heat - dt * 22);
+  if (!firing) b.heat = Math.max(0, b.heat - dt * 30);
   if (b.overheated && b.heat <= 32) b.overheated = false;
   // Targets have advanced this tick. Rewind their centers for relative sweep.
   const targets = b.targets.map((t) => ({
@@ -114,8 +123,20 @@ export function stepAir(
       if (p.kind === 'bomb') bombBlast(b, hit.position, events);
       else if (hit.target) {
         const target = b.targets.find((t) => t.id === hit.target!.id)!;
-        damageTarget(b, target, 4.4, events, hit.position);
+        // The transport's plating shrugs off most gunfire: it is a bombing target.
+        damageTarget(
+          b,
+          target,
+          target.kind === 'command' ? 1.6 : 4.4,
+          events,
+          hit.position,
+        );
         b.hits++;
+        events.push({
+          type: 'hit',
+          position: hit.position,
+          kind: target.kind,
+        });
       }
       events.push({
         type: 'impact',
@@ -137,7 +158,8 @@ export function stepAir(
         distance(t.position, b.aircraft.position) > 1000
       )
         continue;
-      t.nextFire = b.time + 6.8;
+      // The opening pass is the lesson: batteries reload slower until the player has seen a ring.
+      t.nextFire = b.time + (b.pass === 0 ? 9.2 : 6.8);
       const fuse = 2.35,
         f = b.aircraft;
       const end = {
@@ -166,10 +188,14 @@ export function stepAir(
       z: f.origin.z + (f.end.z - f.origin.z) * t,
     };
     if (f.age >= f.fuse) {
-      events.push({ type: 'flak-burst', position: { ...f.end } });
       const d = distance(f.end, b.aircraft.position);
+      events.push({
+        type: 'flak-burst',
+        position: { ...f.end },
+        near: d < 70,
+      });
       if (d < 25) {
-        const amount = 10 * (1 - d / 55);
+        const amount = FLAK_DAMAGE * (1 - d / 55);
         b.health = Math.max(0, b.health - amount);
         events.push({ type: 'damage', amount });
       }
@@ -179,7 +205,7 @@ export function stepAir(
   if (b.health <= 0) {
     b.status = 'lost';
     b.outcome =
-      'Aircraft lost. Bank after a flak shot launches, or silence the shore batteries early.';
+      'Aircraft lost. Slide away from the red burst markers, or strafe the shore batteries before they find your range.';
     return events;
   }
   if (b.phase === 'approach' && b.phaseTime >= 6) {
@@ -198,13 +224,22 @@ export function stepAir(
     b.phaseTime = 0;
     const f = b.aircraft;
     f.offset = f.desiredOffset = f.lateralSpeed = 0;
-    f.desiredAltitude = 85;
-    f.position = { x: CENTERS[b.pass], y: 85, z: b.pass === 1 ? -1300 : 1300 };
+    f.desiredAltitude = CRUISE_ALTITUDE;
+    f.position = {
+      x: CENTERS[b.pass],
+      y: CRUISE_ALTITUDE,
+      z: b.pass === 1 ? -1300 : 1300,
+    };
     f.heading = b.pass === 1 ? Math.PI : Math.PI * 2;
     f.velocity = { x: 0, y: 0, z: b.pass === 1 ? SPEED : -SPEED };
     f.pitch = f.bank = 0;
     if (b.pass === 2)
       b.targets.find((t) => t.kind === 'command')!.active = true;
+    // Ground crews are not modeled: each pass starts with full racks so every run has bombs to spend.
+    if (b.bombs < BOMBS_PER_PASS) {
+      b.bombs = BOMBS_PER_PASS;
+      events.push({ type: 'rearm' });
+    }
     events.push({ type: 'phase' });
   } else if (
     b.phase === 'exit' &&
@@ -215,7 +250,7 @@ export function stepAir(
     b.status = success ? 'won' : 'lost';
     b.outcome = success
       ? 'Command transport destroyed. You brought the aircraft home. The landing force is disrupted.'
-      : 'The command transport escaped. Save bombs for the striped transport on the final pass.';
+      : 'The command transport escaped. On the final pass, hold the bomb ring on the striped transport and release when it turns red.';
   }
   return events;
 }

@@ -1,0 +1,892 @@
+/* Stage 4 "Hold the beach": compact corner instruments, combat feedback cues
+   and a briefing that fits a 720px-tall window. Loaded after globals.css. */
+
+.pillbox-game {
+  --pbx-amber: #f0c07c;
+  --pbx-ink: #0f1713;
+  --pbx-panel: #101a15d9;
+  --pbx-red: #ff6b4a;
+  --pbx-text: #f1eadb;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* ---- Framing ---------------------------------------------------------- */
+.pbx-vignette,
+.pbx-hit-flash {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+/* The embrasure is a slit in thick concrete: darken the frame edges so the
+   sunlit beach is the brightest thing on screen. */
+.pbx-vignette {
+  z-index: 1;
+  background:
+    radial-gradient(
+      ellipse 80% 76% at 50% 46%,
+      transparent 60%,
+      #0b0f0c4d 86%,
+      #070a0899 100%
+    ),
+    linear-gradient(#0b100d59, transparent 14%, transparent 80%, #0a0e0b73);
+}
+.pbx-hit-flash {
+  z-index: 2;
+  /* Inline opacity scales the flash with the damage taken. */
+  animation: pbx-flash 0.9s ease-out forwards;
+}
+.pbx-hit-flash.side-left {
+  background: linear-gradient(90deg, #ff3b1f8c, #ff3b1f26 9%, transparent 22%);
+}
+.pbx-hit-flash.side-right {
+  background: linear-gradient(270deg, #ff3b1f8c, #ff3b1f26 9%, transparent 22%);
+}
+.pbx-hit-flash.side-centre {
+  background: radial-gradient(
+    ellipse 72% 66% at 50% 46%,
+    transparent 62%,
+    #ff3b1f33 86%,
+    #ff3b1f8c 100%
+  );
+}
+@keyframes pbx-flash {
+  to {
+    opacity: 0;
+  }
+}
+
+/* ---- Header ----------------------------------------------------------- */
+.pillbox-game:not(.briefing-state) .pillbox-header {
+  padding: 12px 22px;
+  background: linear-gradient(#0d1410d9, #0d14108c 62%, #0d141000);
+  border-bottom: 0;
+}
+.pillbox-wave-status {
+  display: flex;
+  gap: 18px;
+  margin-right: 8px;
+  color: #c9cbb8;
+  font-size: 11px;
+  letter-spacing: 1.4px;
+  text-transform: uppercase;
+  text-shadow: 0 1px 2px #000c;
+}
+.pillbox-wave-status b {
+  color: var(--pbx-text);
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+}
+
+/* ---- Reticle ---------------------------------------------------------- */
+.pbx-reticle {
+  width: 64px;
+  height: 64px;
+  color: var(--pbx-amber);
+  filter: drop-shadow(0 0 2px #000c);
+}
+.pbx-reticle svg {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+  fill: none;
+}
+.pbx-reticle-ring {
+  stroke: #00000059;
+  stroke-width: 3.4;
+}
+.pbx-reticle-heat {
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: butt;
+  transition: stroke-dasharray 90ms linear;
+}
+.pbx-reticle-ticks {
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+.pbx-reticle-dot {
+  fill: currentColor;
+}
+.pbx-reticle.warm {
+  color: #ffa24d;
+}
+.pbx-reticle.warm .pbx-reticle-heat {
+  animation: pbx-pulse 0.42s ease-in-out infinite alternate;
+}
+.pbx-reticle.hot {
+  color: var(--pbx-red);
+}
+.pbx-reticle.hot .pbx-reticle-ticks {
+  opacity: 0.35;
+}
+.pbx-reticle-note {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 2px 7px;
+  background: #140c08cc;
+  color: currentColor;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 1.6px;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+@keyframes pbx-pulse {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0.45;
+  }
+}
+.pbx-hitmarker {
+  opacity: 0;
+  stroke: #fff;
+  stroke-width: 3;
+  stroke-linecap: round;
+}
+.pbx-hitmarker.hit {
+  animation: pbx-hit 0.16s ease-out;
+}
+.pbx-hitmarker.kill {
+  stroke: #ff5a3c;
+  stroke-width: 4.2;
+  animation: pbx-kill 0.42s ease-out;
+}
+@keyframes pbx-hit {
+  0% {
+    opacity: 1;
+    transform: scale(0.8);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.05);
+  }
+}
+@keyframes pbx-kill {
+  0% {
+    opacity: 1;
+    transform: scale(0.7);
+  }
+  35% {
+    opacity: 1;
+    transform: scale(1.28);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.5);
+  }
+}
+
+/* ---- Callouts --------------------------------------------------------- */
+.pbx-banner,
+.pbx-callout {
+  position: absolute;
+  left: 50%;
+  z-index: 3;
+  margin: 0;
+  pointer-events: none;
+  text-align: center;
+  transform: translateX(-50%);
+}
+.pbx-banner {
+  top: 17%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: max-content;
+  max-width: calc(100% - 40px);
+  animation: pbx-banner 3.6s ease-out both;
+}
+.pbx-banner strong {
+  font-family: Impact, 'Arial Narrow', sans-serif;
+  font-size: clamp(38px, 6vw, 70px);
+  font-weight: 400;
+  letter-spacing: 3px;
+  line-height: 1;
+  color: var(--pbx-text);
+  text-shadow:
+    0 2px 0 #000a,
+    0 0 26px #000c;
+}
+.pbx-banner span {
+  align-self: center;
+  padding: 5px 12px;
+  background: #0d1410c7;
+  border-top: 1px solid var(--pbx-amber);
+  color: #e6dcc4;
+  font-size: 12px;
+  letter-spacing: 1px;
+}
+@keyframes pbx-banner {
+  0% {
+    opacity: 0;
+    transform: translateX(-50%) scale(1.12);
+  }
+  9%,
+  78% {
+    opacity: 1;
+    transform: translateX(-50%) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(-50%) scale(1);
+  }
+}
+.pbx-callout {
+  top: 68px;
+  padding: 6px 14px;
+  background: var(--pbx-panel);
+  border-left: 2px solid var(--pbx-amber);
+  color: #ece3cd;
+  font-size: 13px;
+  letter-spacing: 0.4px;
+  white-space: nowrap;
+  max-width: calc(100% - 32px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  animation: pbx-rise 0.18s ease-out;
+}
+.pbx-callout.urgent {
+  border-left-color: var(--pbx-red);
+  background: #2a100bd9;
+  color: #ffd9cc;
+  font-weight: 700;
+}
+@keyframes pbx-rise {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 6px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+/* ---- Threat chips, left edge ----------------------------------------- */
+.pbx-threats {
+  position: absolute;
+  z-index: 3;
+  top: 72px;
+  left: 22px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  pointer-events: none;
+}
+.pbx-threats li {
+  padding: 5px 10px 5px 9px;
+  background: var(--pbx-panel);
+  border-left: 3px solid var(--pbx-amber);
+  color: #ece3cd;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 1.3px;
+  text-transform: uppercase;
+}
+.pbx-threats li.critical {
+  border-left-color: var(--pbx-red);
+  background: #33100ae0;
+  color: #ffd2c4;
+  animation: pbx-pulse 0.4s ease-in-out infinite alternate;
+}
+
+/* ---- Kill feed, right edge ------------------------------------------- */
+.pbx-feed {
+  position: absolute;
+  z-index: 3;
+  top: 30%;
+  right: 22px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  pointer-events: none;
+  text-shadow: 0 1px 2px #000d;
+}
+.pbx-streak {
+  margin-bottom: 4px;
+  padding: 3px 10px;
+  background: #e8bb7d;
+  color: #1a130a;
+  font-family: Impact, 'Arial Narrow', sans-serif;
+  font-size: 20px;
+  font-weight: 400;
+  letter-spacing: 1.5px;
+  text-shadow: none;
+  text-transform: uppercase;
+  animation: pbx-pop 0.22s ease-out;
+}
+.pbx-feed-item {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 3px 9px;
+  background: linear-gradient(270deg, #0d1410cc, #0d141000);
+  color: #ded6c0;
+  font-size: 12px;
+  letter-spacing: 0.6px;
+  animation: pbx-feed 2.6s ease-out both;
+}
+.pbx-feed-item b {
+  color: var(--pbx-amber);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.pbx-feed-item.special b,
+.pbx-feed-item.vehicle b {
+  color: #ffe2a8;
+  font-size: 16px;
+}
+.pbx-feed-item.vehicle {
+  animation-duration: 3.2s;
+}
+@keyframes pbx-feed {
+  0% {
+    opacity: 0;
+    transform: translateX(14px);
+  }
+  7%,
+  70% {
+    opacity: 1;
+    transform: none;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+@keyframes pbx-pop {
+  from {
+    transform: scale(1.45);
+  }
+  to {
+    transform: scale(1);
+  }
+}
+
+/* ---- Who is hitting the bunker --------------------------------------- */
+.pbx-damage {
+  position: absolute;
+  z-index: 3;
+  bottom: 96px;
+  left: 22px;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+  padding: 5px 11px;
+  background: #33100ae6;
+  border-left: 3px solid var(--pbx-red);
+  color: #ffd9cc;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  pointer-events: none;
+  animation: pbx-damage 1.9s ease-out both;
+}
+.pbx-damage b {
+  color: #fff;
+  font-size: 17px;
+  font-variant-numeric: tabular-nums;
+}
+.pbx-damage small {
+  color: #ffb39c;
+  font-size: 10px;
+  letter-spacing: 1.4px;
+}
+.pbx-damage.side-left small::before {
+  content: '◀ ';
+}
+.pbx-damage.side-right small::after {
+  content: ' ▶';
+}
+@keyframes pbx-damage {
+  0% {
+    opacity: 0;
+    transform: translateX(-10px);
+  }
+  8%,
+  72% {
+    opacity: 1;
+    transform: none;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+/* ---- Corner gauges ---------------------------------------------------- */
+.pbx-gauges {
+  position: absolute;
+  z-index: 3;
+  left: 22px;
+  bottom: 20px;
+  display: flex;
+  gap: 8px;
+  pointer-events: none;
+}
+.pbx-gauges section {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: baseline;
+  gap: 5px 10px;
+  width: 158px;
+  padding: 9px 12px 10px;
+  background: var(--pbx-panel);
+  border-top: 1px solid #f0c07c59;
+}
+.pbx-gauges section > span {
+  color: #b9bda8;
+  font-size: 10px;
+  letter-spacing: 1.8px;
+  text-transform: uppercase;
+}
+.pbx-gauges strong {
+  justify-self: end;
+  color: var(--pbx-text);
+  font-size: 20px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+.pbx-gauges .pbx-heat strong {
+  font-size: 13px;
+  letter-spacing: 1.4px;
+  text-transform: uppercase;
+}
+.pbx-gauges strong small {
+  margin-left: 2px;
+  color: #b9bda8;
+  font-size: 11px;
+}
+.pbx-gauges meter {
+  --pbx-fill: #9fd0b4;
+  grid-column: 1 / -1;
+  appearance: none;
+  display: block;
+  width: 100%;
+  height: 5px;
+  border: 0;
+  background: #ffffff1f;
+}
+.pbx-gauges meter::-webkit-meter-bar {
+  height: 5px;
+  border: 0;
+  border-radius: 0;
+  background: #ffffff1f;
+}
+.pbx-gauges meter::-webkit-meter-optimum-value {
+  background: var(--pbx-fill);
+  transition: width 120ms linear;
+}
+.pbx-gauges meter::-moz-meter-bar {
+  background: var(--pbx-fill);
+}
+.pbx-gauges .pbx-heat meter {
+  --pbx-fill: var(--pbx-amber);
+}
+.pbx-gauges .warn strong {
+  color: #ffa24d;
+}
+.pbx-gauges .warn meter {
+  --pbx-fill: #ff9a3d;
+}
+.pbx-gauges .danger {
+  border-top-color: var(--pbx-red);
+}
+.pbx-gauges .danger strong {
+  color: var(--pbx-red);
+}
+.pbx-gauges .danger meter {
+  --pbx-fill: var(--pbx-red);
+}
+
+/* Keyboard-only traverse and range: out of sight until focused. */
+.pbx-keyboard-aim {
+  position: absolute;
+  z-index: 4;
+  left: 22px;
+  bottom: 96px;
+  display: grid;
+  grid-template-columns: auto 180px;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 9px 12px;
+  background: var(--pbx-panel);
+  color: #b9bda8;
+  font-size: 10px;
+  letter-spacing: 1.6px;
+  text-transform: uppercase;
+}
+.pbx-keyboard-aim:not(:focus-within) {
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.pbx-keyboard-aim input {
+  width: 100%;
+  accent-color: var(--pbx-amber);
+}
+
+/* ---- Grenade and air support, bottom right ---------------------------- */
+.pillbox-game:not(.touch-layout) .pillbox-tactics {
+  right: 22px;
+  bottom: 20px;
+  gap: 8px;
+}
+.pillbox-tactics button {
+  position: relative;
+  min-height: 44px;
+  background: var(--pbx-panel);
+  border-color: #f0c07c73;
+  overflow: hidden;
+}
+.pillbox-tactics button b {
+  color: var(--pbx-amber);
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+}
+.pillbox-tactics button.charged {
+  border-color: var(--pbx-amber);
+  background: #4a3414e6;
+  color: #fff0d0;
+  animation: pbx-pulse 0.7s ease-in-out infinite alternate;
+}
+.pillbox-tactics button.reloading {
+  opacity: 0.55;
+}
+.pbx-charge {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: #ffffff1f;
+}
+.pbx-charge::after {
+  content: '';
+  display: block;
+  width: var(--charge, 0%);
+  height: 100%;
+  background: var(--pbx-amber);
+  transition: width 0.2s ease-out;
+}
+
+/* ---- Control legend: shown at the start of a wave, then gets out of the way */
+.pbx-legend {
+  bottom: 28px;
+  left: 50%;
+  right: auto;
+  width: max-content;
+  max-width: calc(100% - 760px);
+  padding: 5px 12px;
+  background: #0d1410b3;
+  color: #c5c8b4;
+  font-size: 11px;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  animation: pbx-legend 1.2s ease-in 14s forwards;
+}
+@keyframes pbx-legend {
+  to {
+    opacity: 0;
+  }
+}
+
+/* ---- Briefing: everything above the fold at 1280x720 ------------------ */
+.pillbox-game:not(.touch-layout) .pillbox-briefing {
+  top: 78px;
+  left: 5%;
+  width: 470px;
+  max-height: calc(100dvh - 96px);
+  padding: 20px 26px 16px;
+  overflow-y: auto;
+}
+.pillbox-game:not(.touch-layout) .pillbox-briefing h1 {
+  margin: 10px 0 12px;
+  font-size: clamp(46px, 5.2vw, 72px);
+}
+.pillbox-game:not(.touch-layout)
+  .pillbox-briefing
+  > p:not(.pillbox-eyebrow):not(.pillbox-credit) {
+  max-width: none;
+  margin: 0;
+  line-height: 1.55;
+}
+.pillbox-game:not(.touch-layout) .pillbox-orders {
+  margin: 14px 0 12px;
+}
+.pillbox-game:not(.touch-layout) .pillbox-orders b {
+  display: inline;
+  margin: 0 6px 0 0;
+  font-size: 20px;
+}
+.pbx-orders-list {
+  display: grid;
+  gap: 7px;
+  margin: 0;
+  padding: 12px 0 0;
+  border-top: 1px solid #f0c07c33;
+  list-style: none;
+  color: #c3c8b4;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.pbx-orders-list li {
+  display: grid;
+  grid-template-columns: 50px 1fr;
+  gap: 10px;
+  align-items: start;
+}
+.pbx-orders-list kbd {
+  padding: 2px 0;
+  border: 1px solid #f0c07c66;
+  color: var(--pbx-amber);
+  font: inherit;
+  font-size: 10px;
+  letter-spacing: 0.8px;
+  text-align: center;
+  text-transform: uppercase;
+}
+.pillbox-game:not(.touch-layout) .pillbox-briefing .pillbox-primary {
+  margin-top: 16px;
+  padding: 13px 20px;
+}
+.pillbox-game:not(.touch-layout) .pillbox-briefing .pillbox-back {
+  margin-top: 8px;
+}
+.pillbox-game:not(.touch-layout) .pillbox-credit {
+  margin-top: 6px;
+}
+
+/* ---- Wave summary ----------------------------------------------------- */
+.pbx-wave-stats {
+  margin: 16px 0;
+  padding: 12px 0;
+  border-block: 1px solid #a3ae8740;
+}
+.pbx-wave-stats span {
+  gap: 5px;
+  font-size: 10px;
+  letter-spacing: 0.6px;
+}
+.pbx-wave-stats b {
+  font-size: 21px;
+}
+.pbx-wave-stats b.danger {
+  color: var(--pbx-red);
+}
+.pillbox-supplies h2 {
+  margin: 12px 0 0;
+}
+.pillbox-supplies .supply-choices {
+  margin: 16px 0 6px;
+}
+.pillbox-supplies .supply-choices button {
+  padding: 11px 16px;
+}
+
+/* ---- Touch layouts ---------------------------------------------------- */
+.pillbox-game.touch-layout .pillbox-crosshair .pbx-reticle-svg,
+.pillbox-game.touch-layout .pillbox-crosshair .pbx-hitmarker {
+  width: 64px;
+  height: 64px;
+}
+.touch-layout .pbx-reticle {
+  width: 64px;
+  height: 64px;
+}
+.touch-layout .pillbox-wave-status {
+  gap: 10px;
+  margin-right: 2px;
+  font-size: 9px;
+  letter-spacing: 0.8px;
+}
+.touch-layout .pillbox-wave-status b {
+  font-size: 13px;
+}
+.touch-layout .pbx-threats {
+  top: calc(var(--station-top, 56px) + 34px);
+  left: max(10px, env(safe-area-inset-left, 0px));
+  gap: 3px;
+}
+.touch-layout .pbx-threats li {
+  padding: 3px 7px;
+  font-size: 9px;
+  letter-spacing: 0.8px;
+}
+.touch-layout .pbx-feed {
+  top: calc(var(--station-top, 56px) + 34px);
+  right: max(10px, env(safe-area-inset-right, 0px));
+}
+.touch-layout .pbx-feed-item {
+  font-size: 10px;
+  padding: 2px 6px;
+}
+.touch-layout .pbx-feed-item b {
+  font-size: 12px;
+}
+.touch-layout .pbx-streak {
+  font-size: 15px;
+  padding: 2px 7px;
+}
+.touch-layout .pbx-callout {
+  top: calc(var(--station-top, 56px) + 4px);
+  padding: 4px 10px;
+  font-size: 11px;
+}
+.touch-layout .pbx-damage {
+  left: 50%;
+  bottom: auto;
+  top: calc(var(--station-top, 56px) + 34px);
+  padding: 3px 9px;
+  font-size: 10px;
+  transform: translateX(-50%);
+  animation-name: pbx-damage-touch;
+}
+.touch-layout .pbx-damage b {
+  font-size: 14px;
+}
+@keyframes pbx-damage-touch {
+  0% {
+    opacity: 0;
+  }
+  8%,
+  72% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+.touch-layout .pbx-banner {
+  top: calc(var(--station-top, 56px) + 44px);
+}
+.touch-layout .pbx-banner strong {
+  font-size: clamp(30px, 8vw, 46px);
+}
+.touch-layout .pbx-banner span {
+  font-size: 11px;
+  white-space: normal;
+}
+.touch-layout .pbx-wave-stats {
+  margin: 10px 0;
+  padding: 8px 0;
+}
+.touch-layout .pbx-wave-stats b {
+  font-size: 17px;
+}
+@media (orientation: landscape) and (max-height: 500px) {
+  /* Landscape phones: the three resupply choices sit side by side so the whole
+     panel fits without scrolling. */
+  .pillbox-game.touch-layout .pillbox-supplies {
+    width: min(760px, 100%);
+    max-width: none;
+    padding: 12px 16px;
+  }
+  .pillbox-game.touch-layout .pillbox-supplies h2 {
+    margin: 4px 0 0;
+    font-size: 22px;
+  }
+  .pillbox-game.touch-layout .pillbox-supplies .pbx-wave-stats {
+    margin: 8px 0;
+    padding: 6px 0;
+  }
+  .pillbox-game.touch-layout .pillbox-supplies > p:not(.pillbox-eyebrow) {
+    margin: 0;
+    font-size: 12px;
+  }
+  .pillbox-game.touch-layout .pillbox-supplies .supply-choices {
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+    margin: 10px 0 0;
+  }
+  .pillbox-game.touch-layout .pillbox-supplies .supply-choices button {
+    padding: 9px 12px;
+  }
+  .pillbox-game.touch-layout .pillbox-supplies .pillbox-back {
+    margin-top: 6px;
+  }
+  /* The result panel is tightened the same way, so both buttons are on screen. */
+  .pillbox-game.touch-layout .pillbox-result {
+    width: min(560px, 100%);
+    padding: 10px 18px;
+  }
+  .pillbox-game.touch-layout .pillbox-result h2 {
+    margin: 4px 0;
+    font-size: 22px;
+  }
+  .pillbox-game.touch-layout .pillbox-result > p:not(.pillbox-eyebrow) {
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.45;
+  }
+  .pillbox-game.touch-layout .pillbox-result-stats {
+    margin: 8px 0;
+  }
+  .pillbox-game.touch-layout .pillbox-result-stats span {
+    gap: 2px;
+  }
+  .pillbox-game.touch-layout .pillbox-result-stats b {
+    font-size: 19px;
+  }
+  .pillbox-game.touch-layout .pillbox-result .pillbox-primary {
+    margin-top: 6px;
+  }
+}
+@media (max-width: 520px) {
+  /* Portrait phones: the score moves out of the crowded header row. */
+  .touch-layout .pillbox-wave-status span:nth-child(3) {
+    display: none;
+  }
+  .pbx-wave-stats span:nth-child(4) {
+    display: none;
+  }
+}
+
+/* Reduced motion, from the system setting or the in-game Steady toggle:
+   cues stay on screen for their lifetime but do not slide, pulse or flash. */
+.pbx-steady .pbx-hit-flash {
+  display: none;
+}
+.pbx-steady .pbx-banner,
+.pbx-steady .pbx-callout,
+.pbx-steady .pbx-feed-item,
+.pbx-steady .pbx-streak,
+.pbx-steady .pbx-damage,
+.pbx-steady .pbx-threats li.critical,
+.pbx-steady .pillbox-tactics button.charged,
+.pbx-steady .pbx-reticle.warm .pbx-reticle-heat {
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .pbx-hit-flash {
+    display: none;
+  }
+  .pbx-banner,
+  .pbx-callout,
+  .pbx-feed-item,
+  .pbx-streak,
+  .pbx-damage,
+  .pbx-threats li.critical,
+  .pillbox-tactics button.charged,
+  .pbx-reticle.warm .pbx-reticle-heat {
+    animation: none;
+  }
+}

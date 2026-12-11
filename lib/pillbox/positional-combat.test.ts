@@ -7,7 +7,11 @@ import {
   callAirSupport,
   chooseSupplies,
 } from './combat-actions';
-import { updateInfantryTactics, updateFoxhole } from './squad-tactics';
+import {
+  mgTeamDamage,
+  updateInfantryTactics,
+  updateFoxhole,
+} from './squad-tactics';
 import { FOXHOLES } from './foxholes';
 import { terrainRelief, terrainBlocksShot } from './terrain';
 import { TacticalRenderer } from './tactical-renderer';
@@ -143,7 +147,7 @@ void test('MG and mortar crews telegraph setup; killing a crew prevents further 
       updateInfantryTactics(b, s, 0.025, events);
     assert.equal(s.emplacement, 'firing');
     if (role === 'mortar') assert.equal(b.grenades[0]?.kind, 'mortar');
-    else assert.equal(b.health, 97);
+    else assert.equal(b.health, 100 - mgTeamDamage(b.wave));
     s.phase = 'down';
     const health = b.health,
       n = b.grenades.length;

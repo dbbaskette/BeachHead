@@ -1,0 +1,642 @@
+/* Hold the Skies: gunnery aids, combat feedback and the end-of-raid tally.
+   Base layout for this stage lives in globals.css; rules here extend or
+   override it, so selectors are scoped under .flak-game. */
+.flak-game {
+  --flak-gold: #f2d28c;
+  --flak-cream: #f4efdc;
+  --flak-hot: #ff6a45;
+  --flak-danger: #ff4a3a;
+  --flak-ink: #0c1a1e;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.flak-game .flak-look {
+  cursor: crosshair;
+}
+.flak-game:has(.flak-status) .flak-look {
+  /* The sight is the cursor while the guns are manned. */
+  cursor: none;
+}
+
+/* ---- Sight overlay: reticle, lead marks, edge cues ---------------------- */
+.flak-sight {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.flak-sight[hidden] {
+  display: none;
+}
+.flak-game .flak-reticle {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 0;
+  height: 0;
+  border: 0;
+  border-radius: 0;
+  transform: none;
+  filter: drop-shadow(0 0 2px #000c);
+  --reload: 0;
+}
+.flak-game .flak-reticle::before,
+.flak-game .flak-reticle::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  background: transparent;
+  transform: translate(-50%, -50%);
+  transition: box-shadow 0.08s linear;
+}
+.flak-game .flak-reticle::before {
+  width: 9px;
+  height: 2px;
+  box-shadow:
+    -15px 0 0 var(--flak-gold),
+    15px 0 0 var(--flak-gold);
+}
+.flak-game .flak-reticle::after {
+  width: 2px;
+  height: 9px;
+  box-shadow:
+    0 -15px 0 var(--flak-gold),
+    0 15px 0 var(--flak-gold);
+}
+.flak-game .flak-reticle b {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: #fff6d2;
+  transform: translate(-50%, -50%);
+  transition:
+    background 0.08s linear,
+    box-shadow 0.08s linear;
+}
+.flak-game .flak-reticle[data-on='1'] b {
+  background: var(--flak-hot);
+  box-shadow:
+    0 0 0 3px #ff6a4540,
+    0 0 14px var(--flak-hot);
+}
+.flak-game .flak-reticle[data-on='1']::before {
+  box-shadow:
+    -13px 0 0 var(--flak-hot),
+    13px 0 0 var(--flak-hot);
+}
+.flak-game .flak-reticle[data-on='1']::after {
+  box-shadow:
+    0 -13px 0 var(--flak-hot),
+    0 13px 0 var(--flak-hot);
+}
+.flak-game .flak-reticle[data-loading='1']::before,
+.flak-game .flak-reticle[data-loading='1']::after {
+  opacity: 0.35;
+}
+/* Four diagonal strokes that flash on every hit and linger on a kill. */
+.flak-hitmark {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 34px;
+  height: 34px;
+  opacity: 0;
+  transform: translate(-50%, -50%);
+  background:
+    linear-gradient(45deg, transparent 46%, #fff 46% 54%, transparent 54%),
+    linear-gradient(-45deg, transparent 46%, #fff 46% 54%, transparent 54%);
+  -webkit-mask: radial-gradient(circle, transparent 7px, #000 8px);
+  mask: radial-gradient(circle, transparent 7px, #000 8px);
+}
+.flak-game .flak-reticle em {
+  position: absolute;
+  left: 0;
+  top: 46px;
+  display: none;
+  transform: translateX(-50%);
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 2.5px;
+  text-transform: uppercase;
+  color: var(--flak-gold);
+  white-space: nowrap;
+}
+.flak-game .flak-reticle[data-loading='1'] em {
+  display: block;
+}
+.flak-game .flak-reticle em::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: -46px;
+  width: 66px;
+  height: 66px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  background: conic-gradient(
+    var(--flak-gold) calc(var(--reload) * 360deg),
+    #ffffff30 0
+  );
+  -webkit-mask: radial-gradient(circle, transparent 28px, #000 29px);
+  mask: radial-gradient(circle, transparent 28px, #000 29px);
+}
+.flak-pip,
+.flak-cue {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  will-change: transform;
+}
+.flak-pip[data-s='0'],
+.flak-cue[data-s='0'] {
+  display: none;
+}
+.flak-pip::before {
+  content: '';
+  position: absolute;
+  width: 13px;
+  height: 13px;
+  border: 2px solid var(--flak-gold);
+  transform: translate(-50%, -50%) rotate(45deg);
+  box-shadow:
+    0 0 0 1px #0009,
+    inset 0 0 0 1px #0007;
+}
+.flak-pip::after {
+  content: '';
+  position: absolute;
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--flak-gold);
+  transform: translate(-50%, -50%);
+  box-shadow: 0 0 0 1px #0009;
+}
+.flak-pip[data-s='2']::before {
+  border-color: var(--flak-hot);
+  background: #ff6a4533;
+  transform: translate(-50%, -50%) rotate(45deg) scale(1.25);
+  box-shadow:
+    0 0 0 1px #0009,
+    0 0 12px #ff6a45;
+}
+.flak-pip[data-s='2']::after {
+  background: #fff;
+}
+.flak-pip[data-k='bomb']::before {
+  border-color: var(--flak-danger);
+  border-radius: 50%;
+  width: 18px;
+  height: 18px;
+  animation: flak-pulse 0.5s ease-in-out infinite alternate;
+}
+.flak-pip[data-k='bomb']::after {
+  background: var(--flak-danger);
+}
+.flak-cue::before {
+  content: '';
+  position: absolute;
+  border-left: 17px solid var(--flak-gold);
+  border-top: 9px solid transparent;
+  border-bottom: 9px solid transparent;
+  transform: translate(-50%, -50%);
+  filter: drop-shadow(0 0 2px #000) drop-shadow(0 0 1px #000);
+}
+.flak-cue[data-k='fighter']::before {
+  border-left-color: #ff9a4a;
+}
+.flak-cue[data-k='trooper']::before {
+  border-left-color: var(--flak-cream);
+  border-left-width: 12px;
+  border-top-width: 6px;
+  border-bottom-width: 6px;
+}
+.flak-cue[data-k='bomb']::before {
+  border-left-color: var(--flak-danger);
+  border-left-width: 24px;
+  border-top-width: 13px;
+  border-bottom-width: 13px;
+  animation: flak-pulse 0.4s ease-in-out infinite alternate;
+}
+@keyframes flak-pulse {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0.45;
+  }
+}
+.flak-vignette {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(
+    ellipse at center,
+    transparent 42%,
+    #a5231b8c 100%
+  );
+}
+
+/* ---- Running score, raid banner, alarms and the event feed --------------- */
+.flak-score {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  pointer-events: none;
+  text-shadow: 0 1px 3px #000;
+}
+.flak-score small {
+  font-size: 9px;
+  letter-spacing: 2.5px;
+  color: #dac79d;
+}
+.flak-score strong {
+  font-size: 24px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 1px;
+  color: var(--flak-cream);
+}
+.flak-score span {
+  margin-top: 2px;
+  padding: 2px 9px;
+  border-radius: 99px;
+  background: #b4531fdd;
+  color: #fff3d8;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  text-shadow: none;
+}
+.flak-banner {
+  position: absolute;
+  top: 84px;
+  left: 50%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 10px 26px;
+  border-block: 1px solid #f2d28c66;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    #0c1a1ed9 22% 78%,
+    transparent
+  );
+  pointer-events: none;
+  white-space: nowrap;
+  transform: translateX(-50%);
+  animation: flak-banner 3.6s ease both;
+}
+.flak-banner strong {
+  font-size: 20px;
+  letter-spacing: 5px;
+  text-transform: uppercase;
+  color: var(--flak-gold);
+}
+.flak-banner span {
+  font-size: 12px;
+  color: #dfe3d6;
+}
+@keyframes flak-banner {
+  0% {
+    opacity: 0;
+    letter-spacing: 3px;
+  }
+  10%,
+  82% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+.flak-alarm {
+  position: absolute;
+  top: 158px;
+  left: 50%;
+  margin: 0;
+  padding: 5px 14px;
+  border-radius: 4px;
+  background: #b3261ee6;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 1.5px;
+  text-transform: uppercase;
+  white-space: nowrap;
+  pointer-events: none;
+  transform: translateX(-50%);
+  animation: flak-pulse 0.45s ease-in-out infinite alternate;
+}
+.flak-feed {
+  position: absolute;
+  top: 78px;
+  right: max(22px, env(safe-area-inset-right));
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 5px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  pointer-events: none;
+}
+.flak-feed li {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 5px 11px;
+  border: 1px solid color-mix(in srgb, var(--flak-gold) 38%, transparent);
+  background: #0c1a1ecc;
+  font-size: 12px;
+  animation: flak-feed 0.22s ease-out both;
+}
+.flak-feed b {
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: var(--flak-cream);
+}
+.flak-feed span {
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  color: var(--flak-gold);
+}
+.flak-feed li[data-tone='hot'] {
+  border-right-color: var(--flak-hot);
+}
+.flak-feed li[data-tone='hot'] span {
+  color: #ffb08a;
+}
+.flak-feed li[data-tone='bad'] {
+  border-right-color: var(--flak-danger);
+}
+.flak-feed li[data-tone='bad'] span {
+  color: #ff9d92;
+}
+@keyframes flak-feed {
+  from {
+    opacity: 0;
+    transform: translateX(14px);
+  }
+}
+
+/* ---- Status readout ----------------------------------------------------- */
+.flak-game .flak-status {
+  gap: 0;
+  padding: 9px 4px;
+  border: 1px solid #dbddc626;
+  border-radius: 6px;
+  background: #0c1a1eb8;
+  text-shadow: none;
+}
+.flak-game .flak-status > div {
+  gap: 4px;
+  padding: 0 14px;
+}
+.flak-game .flak-status > div + div {
+  border-left: 1px solid #dbddc626;
+}
+.flak-game .flak-status strong {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.flak-game .flak-status meter {
+  width: 104px;
+  height: 7px;
+}
+.flak-game .flak-status [data-low='true'] strong {
+  color: #ff9d92;
+}
+.flak-game .flak-status [data-loading='true'] strong {
+  color: var(--flak-gold);
+  animation: flak-pulse 0.5s ease-in-out infinite alternate;
+}
+.flak-game .flak-help {
+  bottom: 10px;
+  padding: 3px 8px;
+  border-radius: 4px;
+  background: #0c1a1e8c;
+  text-shadow: none;
+}
+.flak-game .flak-status {
+  bottom: 44px;
+}
+
+/* ---- Touch controls ----------------------------------------------------- */
+.flak-game .flak-touch-controls .flak-fire {
+  width: 100px;
+  height: 100px;
+}
+.flak-game .flak-touch-controls .flak-reload {
+  right: max(34px, calc(env(safe-area-inset-right) + 14px));
+  bottom: calc(max(16px, env(safe-area-inset-bottom)) + 112px);
+  width: 56px;
+  height: 56px;
+}
+.flak-game .flak-touch-controls .flak-reload:disabled {
+  opacity: 0.4;
+}
+.flak-game .flak-touch-controls .flak-reload svg {
+  width: 22px;
+}
+.flak-touch .flak-score {
+  top: max(8px, env(safe-area-inset-top));
+}
+.flak-touch .flak-score strong {
+  font-size: 18px;
+}
+.flak-touch .flak-banner {
+  top: 62px;
+  padding: 6px 18px;
+}
+.flak-touch .flak-banner strong {
+  font-size: 15px;
+  letter-spacing: 3px;
+}
+.flak-touch .flak-alarm {
+  top: 118px;
+  font-size: 10px;
+}
+.flak-touch .flak-feed {
+  top: 62px;
+  right: max(12px, env(safe-area-inset-right));
+}
+.flak-touch .flak-feed li {
+  padding: 3px 8px;
+  font-size: 10px;
+}
+.flak-game.flak-touch .flak-status {
+  bottom: max(14px, env(safe-area-inset-bottom));
+  padding: 6px 2px;
+}
+.flak-game.flak-touch .flak-status > div {
+  padding: 0 10px;
+}
+.flak-game.flak-touch .flak-status meter {
+  width: 72px;
+  height: 5px;
+}
+
+/* ---- End-of-raid tally -------------------------------------------------- */
+.flak-summary {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid #d5bd8429;
+}
+.flak-stars {
+  display: flex;
+  gap: 8px;
+  margin: 0 0 14px;
+}
+.flak-stars svg {
+  width: 30px;
+  height: 30px;
+  color: #d5bd8440;
+}
+.flak-stars svg[data-earned='true'] {
+  color: var(--flak-gold);
+  fill: var(--flak-gold);
+  filter: drop-shadow(0 0 8px #f2d28c66);
+}
+.flak-summary dl {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px 28px;
+  margin: 0;
+}
+.flak-summary dl > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  padding-bottom: 6px;
+  border-bottom: 1px dotted #d5bd8430;
+}
+.flak-summary dt {
+  font-size: 12px;
+  color: #bac5bf;
+}
+.flak-summary dd {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--flak-cream);
+  white-space: nowrap;
+}
+.flak-total {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: end;
+  gap: 2px 16px;
+  margin: 16px 0 0;
+}
+.flak-game .flak-panel > .flak-summary .flak-total span {
+  font-size: 11px;
+  line-height: 1.5;
+  color: #bac5bf;
+}
+.flak-total strong {
+  grid-row: span 2;
+  font-family: Georgia, serif;
+  font-size: 40px;
+  font-weight: 400;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: var(--flak-gold);
+}
+.flak-total small {
+  font-size: 11px;
+  letter-spacing: 1px;
+  color: #ddc184;
+  min-height: 1em;
+}
+.flak-game .flak-instructions {
+  font-size: 12px;
+  color: #dfe3d6;
+}
+
+@media (max-width: 700px) {
+  .flak-score {
+    top: 58px;
+  }
+  .flak-touch .flak-score {
+    top: calc(max(8px, env(safe-area-inset-top)) + 52px);
+  }
+  .flak-touch .flak-banner {
+    top: 116px;
+  }
+  .flak-touch .flak-alarm {
+    top: 172px;
+  }
+  .flak-touch .flak-feed {
+    top: 116px;
+  }
+  .flak-tally {
+    display: none !important;
+  }
+  .flak-summary dl {
+    grid-template-columns: 1fr;
+  }
+  .flak-total strong {
+    font-size: 32px;
+  }
+}
+@media (max-width: 500px) {
+  /* Stack the readout between the thumbs on a narrow portrait screen. */
+  .flak-game.flak-touch .flak-status {
+    padding: 6px 8px;
+    gap: 4px;
+  }
+  .flak-game.flak-touch .flak-status > div + div {
+    border-left: 0;
+  }
+}
+@media (max-height: 500px) {
+  .flak-summary {
+    margin-top: 8px;
+    padding-top: 8px;
+  }
+  .flak-stars {
+    margin-bottom: 8px;
+  }
+  .flak-stars svg {
+    width: 22px;
+    height: 22px;
+  }
+  .flak-summary dl {
+    gap: 3px 22px;
+  }
+  .flak-summary dl > div {
+    padding-bottom: 3px;
+  }
+  .flak-total {
+    margin-top: 8px;
+  }
+  .flak-total strong {
+    font-size: 28px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .flak-banner,
+  .flak-feed li,
+  .flak-alarm,
+  .flak-pip[data-k='bomb']::before,
+  .flak-cue[data-k='bomb']::before {
+    animation: none;
+  }
+}

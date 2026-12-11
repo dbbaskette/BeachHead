@@ -1,0 +1,389 @@
+/* Stage 3 flight HUD: small corner instruments so the approach owns the screen. */
+.air-flight-surface.flying {
+  cursor: none;
+}
+.air-damage.hit {
+  animation: air-hit 0.45s ease-out;
+}
+@keyframes air-hit {
+  from {
+    background: radial-gradient(circle, transparent 45%, #c93a1f8c);
+  }
+  to {
+    background: radial-gradient(circle, transparent 45%, #c93a1f00);
+  }
+}
+.air-pass {
+  position: relative;
+}
+.air-pass-track {
+  display: block;
+  width: 150px;
+  height: 3px;
+  margin: 6px auto 0;
+  background: #dfe9dc2e;
+  border-radius: 2px;
+  overflow: hidden;
+}
+.air-pass-track > i {
+  display: block;
+  height: 100%;
+  background: #e8cf95;
+  transition: width 0.2s linear;
+}
+
+/* Sights */
+.air-gun-sight {
+  width: 30px;
+  height: 30px;
+  border: 2px solid #f0f6dc;
+  transition:
+    border-color 0.08s,
+    width 0.08s,
+    height 0.08s;
+}
+.air-gun-sight i {
+  top: -7px;
+  height: 40px;
+  width: 2px;
+  margin-left: -1px;
+  background: linear-gradient(
+    #f0f6dc 0 9px,
+    transparent 9px 31px,
+    #f0f6dc 31px
+  );
+}
+.air-gun-sight.locked {
+  width: 38px;
+  height: 38px;
+  border-color: #ff6a4a;
+}
+.air-gun-sight.locked i {
+  top: -3px;
+  background: linear-gradient(
+    #ff6a4a 0 9px,
+    transparent 9px 31px,
+    #ff6a4a 31px
+  );
+}
+.air-bomb-sight {
+  width: 14px;
+  height: 14px;
+  border: 0;
+  box-shadow: none;
+}
+.air-bomb-sight i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #ffd27a;
+}
+.air-bomb-sight span {
+  position: absolute;
+  left: 50%;
+  top: -30px;
+  transform: translateX(-50%);
+  padding: 3px 9px 2px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 2px;
+  color: #fff;
+  background: #d8432a;
+  border-radius: 3px;
+  opacity: 0;
+}
+.air-bomb-sight.locked i {
+  background: #ff5236;
+}
+.air-bomb-sight.locked span {
+  opacity: 1;
+  animation: air-drop 0.32s steps(2, end) infinite;
+}
+@keyframes air-drop {
+  50% {
+    background: #f2603f;
+  }
+}
+.air-flak-key {
+  border-color: #ff5a3c;
+}
+
+/* Score, kill feed, boss bar, warnings */
+.air-score {
+  position: absolute;
+  z-index: 5;
+  top: 86px;
+  right: 28px;
+  text-align: right;
+  pointer-events: none;
+  text-shadow: 0 1px 5px #06161d;
+}
+.air-score small {
+  display: block;
+  font-size: 9px;
+  letter-spacing: 1.6px;
+  color: #c3d2cf;
+}
+.air-score strong {
+  font-size: 27px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.air-score em {
+  display: block;
+  font-style: normal;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  color: #ffc76b;
+}
+.air-feed {
+  position: absolute;
+  z-index: 5;
+  top: 150px;
+  right: 28px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  text-align: right;
+  pointer-events: none;
+}
+.air-feed li {
+  margin-bottom: 4px;
+  font-size: 13px;
+  color: #f2eedc;
+  text-shadow: 0 1px 5px #06161d;
+  animation: air-feed 2.6s ease-out forwards;
+}
+.air-feed b {
+  color: #ffd27a;
+  margin-right: 5px;
+}
+.air-feed i {
+  margin-left: 6px;
+  font-style: normal;
+  font-weight: 700;
+  color: #ff9a5c;
+}
+@keyframes air-feed {
+  0% {
+    opacity: 0;
+    transform: translateX(18px);
+  }
+  10% {
+    opacity: 1;
+    transform: none;
+  }
+  75% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+.air-boss {
+  position: absolute;
+  z-index: 4;
+  top: 118px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(320px, 60vw);
+  text-align: center;
+  pointer-events: none;
+}
+.air-boss span {
+  font-size: 9px;
+  letter-spacing: 1.8px;
+  text-transform: uppercase;
+  color: #f2ddc8;
+  text-shadow: 0 1px 4px #000;
+}
+.air-game .air-boss meter {
+  height: 6px;
+  margin: 4px 0 0;
+}
+.air-game .air-boss meter::-webkit-meter-optimum-value {
+  background: #e0593c;
+}
+.air-flak-warning {
+  position: absolute;
+  z-index: 4;
+  left: 50%;
+  bottom: 112px;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  margin: 0;
+  padding: 5px 12px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.6px;
+  color: #ffe2d6;
+  background: #9a2a17b8;
+  border: 1px solid #ff8a6a80;
+  border-radius: 4px;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+/* Corner gauges replace the centered instrument bar. */
+.air-gauge {
+  position: absolute;
+  z-index: 5;
+  bottom: calc(18px + var(--station-bottom));
+  padding: 11px 15px;
+  border-radius: 6px;
+  background: #10262fc7;
+  border: 1px solid #a5b9b22e;
+  backdrop-filter: blur(3px);
+}
+.air-gauge small {
+  display: block;
+  font-size: 9px;
+  letter-spacing: 1.3px;
+  color: #acbfc0;
+}
+.air-gauge strong {
+  display: block;
+  font-size: 24px;
+  font-weight: 500;
+}
+.air-gauge strong span {
+  font-size: 12px;
+  margin-left: 2px;
+}
+.air-gauge-left {
+  left: 22px;
+  width: 150px;
+}
+.air-gauge-right {
+  right: 22px;
+  display: flex;
+  gap: 16px;
+  align-items: center;
+}
+.air-gauge-right > div {
+  width: 150px;
+}
+.air-game meter.low::-webkit-meter-optimum-value {
+  background: #e0593c;
+}
+.air-gauge .air-bomb-button {
+  padding: 8px 12px;
+  text-align: left;
+}
+.air-gauge .air-bomb-button b {
+  display: inline;
+  margin-left: 4px;
+}
+.air-gauge .air-bomb-button small {
+  color: #e6cfa5;
+}
+.air-pips {
+  display: flex;
+  gap: 4px;
+}
+.air-pips i {
+  width: 7px;
+  height: 20px;
+  border-radius: 3px 3px 2px 2px;
+  background: #ffffff22;
+  border: 1px solid #edd2a255;
+}
+.air-pips i.on {
+  background: #edd2a2;
+}
+
+/* Phones */
+.air-touch .air-score {
+  top: calc(var(--flight-header-height) + 26px);
+  right: max(12px, env(safe-area-inset-right, 0px));
+}
+.air-touch .air-score strong {
+  font-size: 19px;
+}
+.air-touch .air-feed {
+  top: calc(var(--flight-header-height) + 76px);
+  right: max(12px, env(safe-area-inset-right, 0px));
+}
+.air-touch .air-feed li {
+  font-size: 11px;
+}
+.air-touch .air-boss {
+  top: calc(var(--flight-header-height) + 30px);
+  width: min(220px, 46vw);
+}
+.air-touch .air-flak-warning {
+  bottom: auto;
+  top: calc(var(--flight-header-height) + 62px);
+  font-size: 10px;
+}
+.air-touch .air-pass-track {
+  width: 96px;
+  margin-top: 4px;
+}
+.air-touch .air-bomb-button {
+  min-width: 92px;
+  min-height: 60px;
+  font-size: 13px;
+  border-width: 2px;
+}
+@media (max-height: 550px) and (orientation: landscape) {
+  .air-touch .air-score {
+    top: calc(var(--flight-header-height) + 4px);
+  }
+  .air-touch .air-feed {
+    top: calc(var(--flight-header-height) + 46px);
+  }
+  .air-touch .air-boss {
+    top: calc(var(--flight-header-height) + 24px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .air-damage.hit,
+  .air-bomb-sight.locked span {
+    animation: none;
+  }
+}
+
+/* Chase view keeps the aircraft low in the frame, so the phone readouts
+   collapse to one slim strip along the bottom edge instead of a panel. */
+.air-touch .touch-readouts {
+  align-self: end;
+  flex-direction: row;
+  align-items: center;
+  max-width: 300px;
+  gap: 8px;
+  padding: 4px 9px;
+  margin-bottom: 2px;
+}
+.air-touch .touch-readouts > span {
+  flex: none;
+  flex-wrap: nowrap;
+  align-items: baseline;
+  gap: 4px;
+  font-size: 10px;
+}
+.air-touch .touch-readouts b {
+  font-size: 11px;
+}
+.air-touch .touch-readouts meter {
+  flex: 1;
+  min-width: 34px;
+}
+@media (orientation: portrait) {
+  /* No room between the thumb pads: park the strip under the header instead. */
+  .air-touch .touch-readouts {
+    position: fixed;
+    top: calc(var(--flight-header-height) + 30px);
+    left: max(12px, env(safe-area-inset-left, 0px));
+    width: 150px;
+    flex-wrap: wrap;
+    gap: 3px 8px;
+    margin: 0;
+  }
+  .air-touch .touch-readouts meter {
+    min-width: 60px;
+  }
+}

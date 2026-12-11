@@ -1,0 +1,112 @@
+/* Stage 1 combat feedback: who is firing, when the hull is struck, and when a
+   salvo lands. Kept out of globals.css so each stage owns its own cues. */
+.naval-damage {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(
+    ellipse at center,
+    transparent 46%,
+    #b3261e66 82%,
+    #7a120dbb 100%
+  );
+}
+.naval-damage.hit {
+  animation: naval-damage 0.7s ease-out;
+}
+@keyframes naval-damage {
+  0% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+.naval-incoming {
+  position: absolute;
+  z-index: 4;
+  top: 86px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 6px 14px 8px;
+  border: 1px solid #e7836a88;
+  border-radius: 3px;
+  background: #3a1512cc;
+  color: #ffd9cf;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  overflow: hidden;
+}
+.naval-incoming::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 2px;
+  width: 100%;
+  background: #ff8f73;
+  transform-origin: left;
+}
+.naval-incoming.show {
+  opacity: 1;
+}
+.naval-incoming.show::after {
+  animation: naval-incoming var(--flight, 4s) linear forwards;
+}
+@keyframes naval-incoming {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+.aim-reticle > em {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 30px;
+  height: 30px;
+  transform: translate(-50%, -50%) rotate(45deg) scale(0.6);
+  opacity: 0;
+  background:
+    linear-gradient(#fff, #fff) center / 100% 2px no-repeat,
+    linear-gradient(#fff, #fff) center / 2px 100% no-repeat;
+  -webkit-mask: radial-gradient(circle, transparent 5px, #000 6px);
+  mask: radial-gradient(circle, transparent 5px, #000 6px);
+}
+.aim-reticle.struck > em {
+  animation: naval-struck 0.45s ease-out;
+}
+.aim-reticle.sunk > em {
+  background:
+    linear-gradient(#ff8f73, #ff8f73) center / 100% 3px no-repeat,
+    linear-gradient(#ff8f73, #ff8f73) center / 3px 100% no-repeat;
+  animation: naval-struck 0.9s ease-out;
+}
+@keyframes naval-struck {
+  0% {
+    opacity: 1;
+    transform: translate(-50%, -50%) rotate(45deg) scale(1.25);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) rotate(45deg) scale(0.7);
+  }
+}
+.touch-layout .naval-incoming {
+  top: calc(var(--station-top, 56px) + 8px);
+  font-size: 10px;
+  padding: 4px 10px 6px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .naval-damage.hit {
+    animation-duration: 0.01s;
+  }
+}

@@ -9,20 +9,22 @@ import {
   aircraftSurfaceMaps,
 } from './surfaces';
 
+const COCKPIT_SECTIONS = [
+  [-4.68, -0.7, 1.85, 1.85],
+  [-4.48, -0.7, 2, 2],
+  [-3.65, -0.7, 2.05, 2.05],
+  [-2.8, -0.5, 1.85, 1.9],
+  [-1.7, -0.35, 1.65, 1.65],
+  [0, -0.35, 1.55, 1.04],
+  [2, -0.26, 0.68, 0.79],
+  [4, -0.14, 0.43, 0.54],
+  [5.8, -0.02, 0.17, 0.29],
+  [6.4, 0.03, 0.015, 0.03],
+];
 /** Smooth elliptical sections give the cowling and tail a continuous silhouette. */
-function fuselageGeometry() {
-  const sections = [
-    [-4.68, -0.7, 1.85, 1.85],
-    [-4.48, -0.7, 2, 2],
-    [-3.65, -0.7, 2.05, 2.05],
-    [-2.8, -0.5, 1.85, 1.9],
-    [-1.7, -0.35, 1.65, 1.65],
-    [0, -0.35, 1.55, 1.04],
-    [2, -0.26, 0.68, 0.79],
-    [4, -0.14, 0.43, 0.54],
-    [5.8, -0.02, 0.17, 0.29],
-    [6.4, 0.03, 0.015, 0.03],
-  ];
+export function fuselageGeometry(sections: number[][] = COCKPIT_SECTIONS) {
+  const nose = sections[0][0],
+    length = sections[sections.length - 1][0] - nose;
   const positions: number[] = [],
     uv: number[] = [],
     indices: number[] = [];
@@ -31,7 +33,7 @@ function fuselageGeometry() {
       const [z, y, rx, ry] = sections[row],
         theta = (col / 48) * Math.PI * 2;
       positions.push(Math.cos(theta) * rx, y + Math.sin(theta) * ry, z);
-      uv.push(col / 48, (z + 4.68) / 11.08);
+      uv.push(col / 48, (z - nose) / length);
       if (row < sections.length - 1 && col < 48) {
         const n = row * 49 + col;
         indices.push(n, n + 1, n + 49, n + 1, n + 50, n + 49);

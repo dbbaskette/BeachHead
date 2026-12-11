@@ -252,7 +252,7 @@ export class NavalScene {
     this.sky.material.uniforms.time.value = t;
     this.atmosphere.update(battle.time);
     this.recoil = Math.max(0, this.recoil - activeDt * 3.5);
-    this.damage = Math.max(0, this.damage - activeDt * 2);
+    this.damage = Math.max(0, this.damage - activeDt * 1.6);
     this.muzzleLight.intensity = Math.max(
       0,
       this.muzzleLight.intensity - activeDt * 3400,
@@ -272,7 +272,13 @@ export class NavalScene {
       this.camera.fov = nextFov;
       this.camera.updateProjectionMatrix();
     }
-    this.camera.position.set(Math.sin(angle) * 1.4, 16 + bob, 23);
+    // A shell striking the hull jolts the bridge, not just the horizon line.
+    const jolt = reducedMotion ? 0 : this.damage * this.damage;
+    this.camera.position.set(
+      Math.sin(angle) * 1.4 + Math.sin(t * 53) * jolt * 0.45,
+      16 + bob + Math.cos(t * 67) * jolt * 0.32,
+      23,
+    );
     this.camera.lookAt(
       Math.sin(angle) * 900,
       scope ? 12 : 10 + (!reducedMotion ? this.recoil * 2 : 0),
@@ -280,7 +286,7 @@ export class NavalScene {
     );
     if (!reducedMotion)
       this.camera.rotation.z =
-        Math.sin(t * 0.45) * 0.0012 + Math.sin(t * 40) * this.damage * 0.003;
+        Math.sin(t * 0.45) * 0.0012 + Math.sin(t * 40) * this.damage * 0.011;
     this.player.root.visible = !scope;
     aimPlayerDeck(this.player, battle.heading, battle.range, this.recoil);
     for (const [i, ship] of battle.ships.entries()) {

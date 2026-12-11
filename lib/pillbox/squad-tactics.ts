@@ -1,17 +1,40 @@
 import { terrainBlocksShot } from './terrain';
-import { type Infantry, type PillboxBattle, type PillboxEvent } from './types';
+import {
+  GRENADE_WINDUP,
+  type DamageSource,
+  type Infantry,
+  type PillboxBattle,
+  type PillboxEvent,
+} from './types';
 
+/** Every loss of integrity names its cause and origin, so the HUD can point at it. */
 export function damagePosition(
   b: PillboxBattle,
   amount: number,
   events: PillboxEvent[],
+  source: DamageSource = 'rifle',
+  x = 0,
+  z = -60,
 ) {
+  if (amount <= 0 || b.status !== 'playing') return;
   b.health = Math.max(0, b.health - amount);
-  if (!b.health && b.status === 'playing') {
+  b.waveStats.damage += amount;
+  events.push({ type: 'bunker-damage', amount, source, x, z });
+  if (!b.health) {
     b.status = 'lost';
     b.message = 'The pillbox has fallen.';
     events.push({ type: 'lost' });
   }
+}
+
+/** Riflemen farther out than this only suppress; their rounds do not reach the slit. */
+export const RIFLE_DAMAGE_RANGE = -95;
+
+export const MORTAR_INTERVAL = 10;
+export const MG_TEAM_INTERVAL = 6;
+/** The first wave's machine-gun team is a lesson, later ones a threat. */
+export function mgTeamDamage(wave: number) {
+  return wave === 1 ? 2 : 3;
 }
 
 export function rallySquad(b: PillboxBattle, s: Infantry, delay = 1.8) {
@@ -76,12 +99,19 @@ export function updateInfantryTactics(
           kind: 'mortar',
         });
         events.push({ type: 'mortar-launch', x: s.x, z: s.z });
-        s.attackTimer = 8;
+        s.attackTimer = MORTAR_INTERVAL;
         b.message = 'Mortar incoming! Silence the crew.';
       } else {
         events.push({ type: 'enemy-fire', x: s.x, z: s.z, heavy: true });
-        damagePosition(b, 3, events);
-        s.attackTimer = 5;
+        damagePosition(
+          b,
+          mgTeamDamage(b.wave),
+          events,
+          'machine-gun',
+          s.x,
+          s.z,
+        );
+        s.attackTimer = MG_TEAM_INTERVAL;
       }
     }
     return true;
@@ -111,8 +141,10 @@ export function updateInfantryTactics(
     if (!s.attackTimer && !s.suppression && !terrainBlocksShot(s.x, s.z, 1.4)) {
       events.push({ type: 'enemy-fire', x: s.x, z: s.z });
       s.attackTimer = 5.5;
-      // Suppressive fire is visible; a fraction of volleys chip bunker integrity.
-      if (s.id % 3 === 1) damagePosition(b, 1, events);
+      // Suppressive fire is visible; only close-range volleys from a third of
+      // the riflemen chip bunker integrity, so most incoming fire is a warning.
+      if (s.id % 3 === 1 && s.z > RIFLE_DAMAGE_RANGE)
+        damagePosition(b, 1, events, 'rifle', s.x, s.z);
     }
     return true;
   }
@@ -129,7 +161,9 @@ export function updateFoxhole(
   s.exposed = !s.suppression && (s.coverElapsed + s.id * 0.27) % 3.6 < 1.05;
   if (s.exposed && !s.attackTimer) {
     events.push({ type: 'enemy-fire', x: s.x, z: s.z });
-    damagePosition(b, 1, events);
+    // Alternate peeks find the embrasure; the rest are near misses.
+    s.peekShots = (s.peekShots ?? 0) + 1;
+    if (s.peekShots % 2 === 1) damagePosition(b, 1, events, 'rifle', s.x, s.z);
     s.attackTimer = 4.5;
   }
   if (s.coverElapsed > 5 && s.id % 2 === 0 && s.grenadeState !== 'spent') {
@@ -140,9 +174,10 @@ export function updateFoxhole(
       s.grenadeState = 'windup';
       s.exposed = true;
       s.grenadeTimer += dt;
-      if (s.grenadeTimer >= 1.4) {
+      if (s.grenadeTimer >= GRENADE_WINDUP) {
         s.grenadeState = 'spent';
         b.grenades.push({ id: s.id, x: s.x, z: s.z, age: 0 });
+        events.push({ type: 'grenade-thrown', id: s.id, x: s.x, z: s.z });
         b.message = 'Grenade from a foxhole!';
       }
     }

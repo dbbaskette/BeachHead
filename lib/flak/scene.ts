@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { FlakArt, aircraft, gun, paratrooper, consolidate } from './art';
 import { coastalMaterial } from '../air/surfaces';
 import { makeOcean, makeSky } from '../naval/ocean';
@@ -9,6 +10,10 @@ import { BillboardPool, TracerPool, createBombGeometry } from '../vfx';
 import {
   aimDirection,
   eyePosition,
+  leadPoint,
+  PLANE_SCALE,
+  TROOPER_SCALE,
+  type Aircraft,
   type FlakState,
   type FlakEvent,
   type Vec,
@@ -28,21 +33,73 @@ export function flakCoastHeight(x: number, z: number): number {
 }
 const FLAK_UP = new T.Vector3(0, 1, 0);
 
-type Puff = {
-  at: Vec;
+/** Screen-space gunnery aids, rewritten every frame for the DOM overlay. */
+export const PIP_SLOTS = 8;
+export const CUE_SLOTS = 10;
+/** Values per lead mark: x, y (CSS px), state (0 hidden, 1 shown, 2 on target), kind (0 aircraft, 1 bomb). */
+export const PIP_STRIDE = 4;
+/** Values per edge cue: x, y (CSS px), angle (rad), kind (0 bomber, 1 transport, 2 fighter, 3 bomb, 4 paratrooper), shown. */
+export const CUE_STRIDE = 5;
+export type FlakSight = {
+  pips: Float32Array;
+  cues: Float32Array;
+  /** True while the sight is laid on a firing solution. */
+  onTarget: boolean;
+};
+const CUE_KIND = { bomber: 0, transport: 1, fighter: 2 } as const;
+
+type Particle = {
+  live: boolean;
+  glow: boolean;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  gravity: number;
+  drag: number;
   age: number;
   life: number;
   size: number;
-  shade: number;
-  glow: boolean;
+  grow: number;
+  r: number;
+  g: number;
+  b: number;
+  alpha: number;
   spin: number;
   rot: number;
   seed: number;
 };
+type Chunk = {
+  life: number;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  rx: number;
+  ry: number;
+  rz: number;
+  wx: number;
+  wy: number;
+  size: number;
+};
+type PlaneSlot = {
+  id: number;
+  kind: Aircraft['kind'];
+  root: T.Group;
+  props: T.Group[];
+  trail: number;
+};
+const PARTICLES = 360;
+const CHUNKS = 48;
+
 export class FlakScene {
   private renderer: T.WebGLRenderer;
   private scene = new T.Scene();
-  private camera = new T.PerspectiveCamera(59, 1, 0.3, 12000);
+  private camera = new T.PerspectiveCamera(59, 1, 0.25, 12000);
   private art = new FlakArt();
   private weapon = gun(this.art);
   private sky = makeSky();
@@ -51,25 +108,77 @@ export class FlakScene {
   private smoke: BillboardPool;
   private flashes: BillboardPool;
   private clouds: BillboardPool;
-  private puffs: Puff[] = [];
+  private particles: Particle[] = Array.from({ length: PARTICLES }, () => ({
+    live: false,
+    glow: false,
+    x: 0,
+    y: 0,
+    z: 0,
+    vx: 0,
+    vy: 0,
+    vz: 0,
+    gravity: 0,
+    drag: 0,
+    age: 0,
+    life: 0,
+    size: 0,
+    grow: 0,
+    r: 0,
+    g: 0,
+    b: 0,
+    alpha: 0,
+    spin: 0,
+    rot: 0,
+    seed: 0,
+  }));
+  private particleCursor = 0;
+  private chunkState: Chunk[] = Array.from({ length: CHUNKS }, () => ({
+    life: 0,
+    x: 0,
+    y: 0,
+    z: 0,
+    vx: 0,
+    vy: 0,
+    vz: 0,
+    rx: 0,
+    ry: 0,
+    rz: 0,
+    wx: 0,
+    wy: 0,
+    size: 0,
+  }));
+  private chunkCursor = 0;
+  private chunks: T.InstancedMesh;
   private serial = 0;
+  private noise = 12345;
   private object = new T.Object3D();
   private activeIds = new Set<number>();
-  private smokePoint = new T.Vector3();
+  private point = new T.Vector3();
+  private eye: Vec = { x: 0, y: 0, z: 0 };
+  private dir: Vec = { x: 0, y: 0, z: 0 };
+  private lead: Vec = { x: 0, y: 0, z: 0 };
+  private width = 1;
+  private height = 1;
+  private touch: boolean;
+  readonly sight: FlakSight = {
+    pips: new Float32Array(PIP_SLOTS * PIP_STRIDE),
+    cues: new Float32Array(CUE_SLOTS * CUE_STRIDE),
+    onTarget: false,
+  };
   onResize?: () => void;
-  private planes = (['bomber', 'transport', 'fighter'] as const).flatMap(
-    (kind) => {
-      const proto = aircraft(this.art, kind);
-      return Array.from({ length: 3 }, (_, idx) => {
-        if (idx === 0) return { id: -1, ...proto, kind };
-        const root = proto.root.clone();
-        const props = proto.props.map(
-          (_, pIdx) => root.getObjectByName(`prop-${pIdx}`) as T.Group,
-        );
-        return { id: -1, root, props, kind };
-      });
-    },
-  );
+  private planes: PlaneSlot[] = (
+    ['bomber', 'transport', 'fighter'] as const
+  ).flatMap((kind) => {
+    const proto = aircraft(this.art, kind);
+    return Array.from({ length: 4 }, (_, idx) => {
+      if (idx === 0) return { id: -1, ...proto, kind, trail: 0 };
+      const root = proto.root.clone();
+      const props = proto.props.map(
+        (_, pIdx) => root.getObjectByName(`prop-${pIdx}`) as T.Group,
+      );
+      return { id: -1, root, props, kind, trail: 0 };
+    });
+  });
   private troops = (() => {
     const proto = paratrooper(this.art);
     return Array.from({ length: 20 }, (_, idx) => {
@@ -83,12 +192,14 @@ export class FlakScene {
   private bombs: T.InstancedMesh;
   private shells: T.InstancedMesh;
   private observer: ResizeObserver;
-  private light = new T.PointLight('#ffd89e', 0, 8);
+  private light = new T.PointLight('#ffc27a', 0, 14, 1.6);
   private post?: ReturnType<typeof createBloomComposer>;
+  private recoil = [0, 0, 0, 0];
+  private flashClock = [0, 0, 0, 0];
   private flash = 0;
+  private kick = 0;
   private shake = 0;
   private previous = 0;
-  private smokeClock = 0;
   private ambientClock = 0;
   private disposed = false;
   private onLost = (e: Event) => {
@@ -100,6 +211,7 @@ export class FlakScene {
     private onError: (message: string) => void,
   ) {
     const touch = window.matchMedia(TOUCH_LAYOUT_QUERY).matches;
+    this.touch = touch;
     this.renderer = new T.WebGLRenderer({
       antialias: true,
       powerPreference: 'high-performance',
@@ -114,7 +226,7 @@ export class FlakScene {
     this.renderer.domElement.addEventListener('webglcontextlost', this.onLost);
     this.scene.add(this.sky, this.ocean.mesh, this.weapon.root, this.light);
     this.scene.fog = new T.FogExp2('#afc1c1', 0.00038);
-    this.scene.add(new T.HemisphereLight('#c4d3d3', '#797159', 1.15));
+    this.scene.add(new T.HemisphereLight('#cfdcdc', '#8a826a', 1.3));
     const sun = new T.DirectionalLight('#ffdfb0', 3.1);
     sun.target.position.set(0, 4.5, 4);
     sun.position.copy(COASTAL_SUN).multiplyScalar(80).add(sun.target.position);
@@ -141,12 +253,12 @@ export class FlakScene {
       12000,
     );
     this.scene.environment = this.environment.texture;
-    this.scene.environmentIntensity = 0.55;
-    this.smoke = new BillboardPool(this.scene, 180, {
+    this.scene.environmentIntensity = 0.8;
+    this.smoke = new BillboardPool(this.scene, touch ? 200 : 320, {
       blending: 'normal',
       kind: 'smoke',
     });
-    this.flashes = new BillboardPool(this.scene, 64, {
+    this.flashes = new BillboardPool(this.scene, 160, {
       blending: 'additive',
       kind: 'fire',
     });
@@ -156,12 +268,15 @@ export class FlakScene {
     });
     this.tracers = new TracerPool(this.scene, 64);
     this.buildCoast();
+    this.buildFleet();
     for (const p of this.planes) {
       p.root.visible = false;
+      p.root.scale.setScalar(PLANE_SCALE);
       this.scene.add(p.root);
     }
     for (const p of this.troops) {
       p.root.visible = false;
+      p.root.scale.setScalar(TROOPER_SCALE);
       this.scene.add(p.root);
     }
     this.bombs = new T.InstancedMesh(
@@ -172,15 +287,23 @@ export class FlakScene {
     this.bombs.count = 0;
     this.bombs.frustumCulled = false;
     this.scene.add(this.bombs);
+    this.chunks = new T.InstancedMesh(
+      this.art.box,
+      this.art.olivePaint,
+      CHUNKS,
+    );
+    this.chunks.count = 0;
+    this.chunks.frustumCulled = false;
+    this.scene.add(this.chunks);
     this.shells = new T.InstancedMesh(this.art.cylinder, this.art.brass, 48);
     this.shells.frustumCulled = false;
     this.scene.add(this.shells);
     for (let i = 0; i < 48; i++) {
       const angle = i * 2.399;
       this.object.position.set(
-        Math.cos(angle) * (1.5 + i * 0.036),
-        4.56,
-        4 + Math.sin(angle) * (1.6 + i * 0.04),
+        Math.cos(angle) * (1.9 + i * 0.036),
+        4.53,
+        4 + Math.sin(angle) * (2 + i * 0.04),
       );
       this.object.rotation.set(Math.PI / 2, 0, angle);
       this.object.scale.set(0.022, 0.14, 0.022);
@@ -212,14 +335,63 @@ export class FlakScene {
     this.clouds.commit(48, 0);
     if (!touch) {
       this.post = createBloomComposer(this.renderer, this.scene, this.camera, {
-        strength: 0.26,
-        radius: 0.4,
-        threshold: 1.15,
+        strength: 0.42,
+        radius: 0.5,
+        threshold: 1.1,
       });
+      // The HDR sun disc blooms into a white-out when the gunner lays on it;
+      // the sky's own glow is enough to place the sun.
+      const disc = this.sky.material.uniforms.showSunDisc;
+      if (disc) disc.value = false;
     }
     this.observer = new ResizeObserver(() => this.resize());
     this.observer.observe(host);
     this.resize();
+  }
+  /** The invasion fleet standing off the beach: grey silhouettes in the haze. */
+  private buildFleet() {
+    const parts = [
+      new T.BoxGeometry(1, 0.09, 0.13).translate(0, 0.045, 0),
+      new T.BoxGeometry(0.34, 0.1, 0.09).translate(-0.02, 0.13, 0),
+      new T.BoxGeometry(0.12, 0.09, 0.06).translate(0.04, 0.22, 0),
+      new T.CylinderGeometry(0.022, 0.026, 0.13, 8).translate(-0.08, 0.24, 0),
+      new T.BoxGeometry(0.012, 0.2, 0.012).translate(0.1, 0.27, 0),
+      new T.BoxGeometry(0.16, 0.035, 0.05).translate(0.3, 0.105, 0),
+      new T.BoxGeometry(0.16, 0.035, 0.05).translate(-0.32, 0.105, 0),
+    ].map((g) => {
+      const flat = g.toNonIndexed();
+      g.dispose();
+      return flat;
+    });
+    const hull = mergeGeometries(parts, false);
+    parts.forEach((g) => g.dispose());
+    if (!hull) return;
+    const material = this.art.mat('#5c666b', 0.85);
+    const fleet = new T.InstancedMesh(this.art.geo(hull), material, 26);
+    let seed = 90210;
+    const rand = () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    for (let i = 0; i < 26; i++) {
+      // Spread across the seaward arc the raids arrive from.
+      const bearing = -1.35 + rand() * 2.7;
+      const range = 1500 + rand() * 2600;
+      const length = 90 + rand() * 120;
+      this.object.position.set(
+        Math.sin(bearing) * range,
+        -0.5,
+        -Math.cos(bearing) * range - 250,
+      );
+      this.object.rotation.set(0, rand() * 0.5 - 0.25 + 0.6, 0);
+      this.object.scale.set(length, length * (0.5 + rand() * 0.25), length);
+      this.object.updateMatrix();
+      fleet.setMatrixAt(i, this.object.matrix);
+    }
+    fleet.instanceMatrix.needsUpdate = true;
+    fleet.frustumCulled = false;
+    fleet.castShadow = fleet.receiveShadow = false;
+    this.scene.add(fleet);
   }
   private buildCoast() {
     const a = this.art,
@@ -457,6 +629,8 @@ export class FlakScene {
     const w = this.host.clientWidth,
       h = this.host.clientHeight;
     if (!w || !h) return;
+    this.width = w;
+    this.height = h;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
@@ -464,18 +638,26 @@ export class FlakScene {
     this.onResize?.();
   }
   reset() {
-    this.puffs = [];
+    for (const p of this.particles) p.live = false;
+    for (const c of this.chunkState) c.life = 0;
+    this.chunks.count = 0;
     this.previous = 0;
-    this.smokeClock = 0;
     this.ambientClock = 0;
     this.flash = 0;
+    this.kick = 0;
     this.shake = 0;
+    this.recoil.fill(0);
+    this.flashClock.fill(0);
+    for (const f of this.weapon.flashes) f.visible = false;
     this.light.intensity = 0;
     this.bombs.count = 0;
     this.shells.count = 0;
     this.smoke.clear();
     this.flashes.clear();
     this.tracers.clear();
+    this.sight.pips.fill(0);
+    this.sight.cues.fill(0);
+    this.sight.onTarget = false;
     for (const p of this.planes) {
       p.id = -1;
       p.root.visible = false;
@@ -485,82 +667,414 @@ export class FlakScene {
       p.root.visible = false;
     }
   }
-  private puff(
+  /** Deterministic scatter in [-1, 1]; visual variety without Math.random in the frame. */
+  private jitter() {
+    this.noise = (Math.imul(this.noise, 1664525) + 1013904223) >>> 0;
+    return this.noise / 2147483648 - 1;
+  }
+  private emit(
+    glow: boolean,
+    x: number,
+    y: number,
+    z: number,
+    size: number,
+    life: number,
+    r: number,
+    g: number,
+    b: number,
+    alpha: number,
+    grow = 0.25,
+  ): Particle {
+    // Reuse the oldest slot when every particle is alive.
+    let p = this.particles[this.particleCursor];
+    for (let n = 0; n < PARTICLES && p.live; n++) {
+      this.particleCursor = (this.particleCursor + 1) % PARTICLES;
+      p = this.particles[this.particleCursor];
+      if (n === PARTICLES - 1) break;
+    }
+    this.particleCursor = (this.particleCursor + 1) % PARTICLES;
+    const seed = (++this.serial * 0.6180339887) % 1;
+    p.live = true;
+    p.glow = glow;
+    p.x = x;
+    p.y = y;
+    p.z = z;
+    p.vx = glow ? 0 : 3;
+    p.vy = glow ? 0 : 1.8;
+    p.vz = 0;
+    p.gravity = 0;
+    p.drag = 0;
+    p.age = 0;
+    p.life = life;
+    p.size = size;
+    p.grow = grow;
+    p.r = r;
+    p.g = g;
+    p.b = b;
+    p.alpha = alpha;
+    p.spin = ((this.serial % 11) - 5) * 0.08;
+    p.rot = seed * Math.PI * 2;
+    p.seed = seed;
+    return p;
+  }
+  private smokePuff(
     at: Vec,
     size: number,
     life: number,
     shade: number,
-    glow = false,
+    alpha = 0.72,
   ) {
-    if (this.puffs.length >= 240) this.puffs.shift();
-    const seed = (++this.serial * 0.6180339887) % 1;
-    this.puffs.push({
-      at: { ...at },
+    return this.emit(
+      false,
+      at.x,
+      at.y,
+      at.z,
       size,
       life,
       shade,
-      glow,
-      age: 0,
-      spin: ((this.serial % 11) - 5) * 0.08,
-      rot: seed * Math.PI * 2,
-      seed,
-    });
+      shade,
+      shade * 0.98,
+      alpha,
+    );
   }
-  private effects(events: FlakEvent[]) {
+  private fire(at: Vec, size: number, life: number, heat = 1) {
+    return this.emit(
+      true,
+      at.x,
+      at.y,
+      at.z,
+      size,
+      life,
+      2.8 * heat,
+      1.35 * heat,
+      0.35 * heat,
+      0.95,
+      0.6,
+    );
+  }
+  private sparks(at: Vec, count: number, speed: number, size: number) {
+    for (let i = 0; i < count; i++) {
+      const p = this.emit(
+        true,
+        at.x,
+        at.y,
+        at.z,
+        size,
+        0.35 + this.jitter() * 0.12,
+        3.2,
+        2.1,
+        0.8,
+        1,
+        -0.6,
+      );
+      p.vx = this.jitter() * speed;
+      p.vy = this.jitter() * speed + speed * 0.3;
+      p.vz = this.jitter() * speed;
+      p.gravity = 30;
+    }
+  }
+  private debris(
+    at: Vec,
+    vx: number,
+    vy: number,
+    vz: number,
+    count: number,
+    spread: number,
+    size: number,
+  ) {
+    for (let i = 0; i < count; i++) {
+      const c = this.chunkState[this.chunkCursor];
+      this.chunkCursor = (this.chunkCursor + 1) % CHUNKS;
+      c.life = 3.5 + this.jitter();
+      c.x = at.x + this.jitter() * 3;
+      c.y = at.y + this.jitter() * 2;
+      c.z = at.z + this.jitter() * 3;
+      c.vx = vx * 0.8 + this.jitter() * spread;
+      c.vy = vy + this.jitter() * spread + spread * 0.35;
+      c.vz = vz * 0.8 + this.jitter() * spread;
+      c.rx = this.jitter() * 3;
+      c.ry = this.jitter() * 3;
+      c.rz = this.jitter() * 3;
+      c.wx = this.jitter() * 9;
+      c.wy = this.jitter() * 9;
+      c.size = size * (0.6 + Math.abs(this.jitter()));
+    }
+  }
+  /** World size that keeps an effect readable at the gunner's distance. */
+  private legible(at: Vec, base: number, perMetre: number) {
+    const d = Math.hypot(
+      at.x - this.eye.x,
+      at.y - this.eye.y,
+      at.z - this.eye.z,
+    );
+    return base + d * perMetre;
+  }
+  private explosion(at: Vec, scale: number, smoke: number) {
+    this.fire(at, 13 * scale, 0.55, 1.5);
+    for (let i = 0; i < 4; i++) {
+      const f = this.fire(at, (7 + i * 2) * scale, 0.5 + i * 0.12);
+      f.x += this.jitter() * 5 * scale;
+      f.y += this.jitter() * 4 * scale;
+      f.z += this.jitter() * 5 * scale;
+      f.vx = this.jitter() * 6;
+      f.vy = 4 + this.jitter() * 4;
+      f.vz = this.jitter() * 6;
+    }
+    for (let i = 0; i < smoke; i++) {
+      const p = this.smokePuff(
+        at,
+        (8 + i * 1.6) * scale,
+        4.5 + i * 0.45,
+        0.08 + (i % 3) * 0.04,
+        0.85,
+      );
+      p.x += this.jitter() * 6 * scale;
+      p.y += this.jitter() * 4 * scale + i * scale;
+      p.z += this.jitter() * 6 * scale;
+      p.vy = 2.5 + i * 0.5;
+      p.grow = 0.45;
+    }
+  }
+  private effects(events: FlakEvent[], s: FlakState, reducedMotion: boolean) {
     for (const e of events) {
+      const at = e.at;
       if (e.kind === 'shot') {
+        const barrel = e.value ?? 0;
         this.flash = 1;
-        this.light.position.set(e.at.x, e.at.y, e.at.z);
-        this.puff(e.at, 0.65, 0.07, 1, true);
+        this.kick = Math.min(1, this.kick + 0.5);
+        this.recoil[barrel] = 1;
+        this.flashClock[barrel] = 0.045;
+        const flash = this.weapon.flashes[barrel];
+        flash.rotation.z = this.jitter() * Math.PI;
+        flash.scale.setScalar(0.85 + Math.abs(this.jitter()) * 0.45);
+        this.light.position.set(at.x, at.y, at.z);
+        if (s.fired % 2 === 0) {
+          const p = this.smokePuff(at, 0.5, 0.7, 0.78, 0.2);
+          p.vx = this.dir.x * 6;
+          p.vy = this.dir.y * 6 + 0.6;
+          p.vz = this.dir.z * 6;
+          p.drag = 3;
+          p.grow = 2.4;
+        }
       } else if (e.kind === 'hit') {
-        this.puff(e.at, 2, 0.16, 1, true);
-        this.puff(e.at, 3, 3, 0.16);
-      } else if (e.kind === 'strafe') {
-        this.puff(e.at, 2.4, 0.09, 1, true);
-      } else if (e.kind === 'strike') {
-        this.puff(e.at, 1.2, 0.12, 1, true);
-        this.puff({ ...e.at, y: 0.5 }, 2.8, 1.8, 0.4);
-        if (Math.hypot(e.at.x, e.at.z - 4) < 10)
-          this.shake = Math.max(this.shake, 0.35);
+        const size = this.legible(at, 3, 0.02);
+        this.fire(at, size, 0.14, 1.6);
+        if (!this.touch) this.sparks(at, 4, 26, size * 0.28);
+        this.smokePuff(at, size * 0.7, 1.4, 0.22, 0.6);
+        if (e.target === 'trooper') this.smokePuff(at, size, 1.2, 0.85, 0.35);
       } else if (e.kind === 'burst') {
-        this.puff(e.at, 5, 4, 0.2);
-      } else {
-        this.shake = e.kind === 'damage' ? 1 : 0.2;
-        this.puff(e.at, 16, 0.35, 1, true);
-        for (let i = 0; i < 8; i++)
-          this.puff(
-            {
-              x: e.at.x + Math.sin(i) * 4,
-              y: e.at.y + i * 1.5,
-              z: e.at.z + Math.cos(i) * 4,
-            },
-            8 + i,
-            9,
-            0.22,
-          );
+        const size = this.legible(at, 3.5, 0.012);
+        this.fire(at, size * 0.9, 0.1, 1.2);
+        const p = this.smokePuff(at, size, 3.4, 0.09, 0.82);
+        p.grow = 0.4;
+        p.vx = 2;
+        p.vy = 0.6;
+      } else if (e.kind === 'down') {
+        const plane = s.planes.find(
+          (p) =>
+            p.health <= 0 &&
+            Math.abs(p.x - at.x) < 1 &&
+            Math.abs(p.z - at.z) < 1,
+        );
+        this.explosion(at, 1.5, 6);
+        this.sparks(at, this.touch ? 5 : 10, 40, 2.4);
+        this.debris(
+          at,
+          plane?.vx ?? 0,
+          6,
+          plane?.vz ?? 0,
+          this.touch ? 8 : 14,
+          22,
+          1.7,
+        );
+      } else if (e.kind === 'chute') {
+        this.smokePuff(at, this.legible(at, 3, 0.01), 1.6, 0.9, 0.4);
+      } else if (e.kind === 'bombkill') {
+        this.explosion(at, 1.3, 4);
+        this.sparks(at, 8, 45, 2);
+        this.debris(at, 0, 0, 0, 6, 26, 0.9);
+        if (!reducedMotion) this.shake = Math.max(this.shake, 0.25);
+      } else if (e.kind === 'strafe') {
+        this.fire(at, 3.2, 0.08, 1.3);
+      } else if (e.kind === 'strike') {
+        this.fire(at, 1.6, 0.1, 1.2);
+        const dust = this.emit(
+          false,
+          at.x,
+          0.8,
+          at.z,
+          2.6,
+          1.6,
+          0.62,
+          0.56,
+          0.42,
+          0.7,
+          0.9,
+        );
+        dust.vy = 6;
+        dust.drag = 2;
+        if (e.value) this.shake = Math.max(this.shake, 0.3);
+      } else if (e.kind === 'landing') {
+        const dust = this.emit(
+          false,
+          at.x,
+          1.5,
+          at.z,
+          5,
+          2.2,
+          0.66,
+          0.6,
+          0.45,
+          0.6,
+          0.6,
+        );
+        dust.vy = 2;
+      } else if (e.kind === 'crash' || e.kind === 'blast') {
+        const ground = flakCoastHeight(at.x, at.z);
+        const sea = ground < 0;
+        const near = Math.hypot(at.x, at.z - 4);
+        const big = e.kind === 'blast' ? 1.25 : 1.6;
+        this.point.set(at.x, Math.max(0, ground) + 2, at.z);
+        if (sea) {
+          // A column of white water with a short flash at its root.
+          this.fire(this.point, 9 * big, 0.25, 1.1);
+          for (let i = 0; i < 8; i++) {
+            const w = this.emit(
+              false,
+              at.x + this.jitter() * 5,
+              1 + i * 1.2,
+              at.z + this.jitter() * 5,
+              7 + i,
+              2.6 + i * 0.2,
+              0.92,
+              0.95,
+              0.96,
+              0.8,
+              0.5,
+            );
+            w.vx = this.jitter() * 3;
+            w.vy = 26 + i * 5;
+            w.vz = this.jitter() * 3;
+            w.gravity = 22;
+          }
+        } else {
+          this.explosion(this.point, big, 8);
+          for (let i = 0; i < 6; i++) {
+            const dirt = this.emit(
+              false,
+              at.x + this.jitter() * 4,
+              this.point.y,
+              at.z + this.jitter() * 4,
+              5 + i,
+              2.4 + i * 0.25,
+              0.4,
+              0.34,
+              0.24,
+              0.85,
+              0.7,
+            );
+            dirt.vx = this.jitter() * 9;
+            dirt.vy = 18 + i * 3;
+            dirt.vz = this.jitter() * 9;
+            dirt.gravity = 20;
+          }
+          this.sparks(this.point, this.touch ? 5 : 10, 34, 1.6);
+          this.debris(this.point, 0, 12, 0, 6, 16, 0.8);
+        }
+        const felt = e.kind === 'blast' ? 1.25 : 0.7;
+        this.shake = Math.max(
+          this.shake,
+          Math.min(1.2, (felt * 160) / (near + 90)),
+        );
       }
     }
+  }
+  /** Fill one edge-of-screen cue slot for a threat outside the view. Returns the next slot. */
+  private cue(slot: number, x: number, y: number, z: number, kind: number) {
+    if (slot >= CUE_SLOTS) return slot;
+    const v = this.point
+      .set(x, y, z)
+      .applyMatrix4(this.camera.matrixWorldInverse);
+    const behind = v.z > -1;
+    const depth = Math.max(1, -v.z);
+    const f = this.camera.projectionMatrix.elements;
+    let nx = (v.x * f[0]) / depth,
+      ny = (v.y * f[5]) / depth;
+    if (!behind && Math.abs(nx) < 0.94 && Math.abs(ny) < 0.9) return slot;
+    if (behind) {
+      // Behind the gunner: point the way round by the shorter turn.
+      const length = Math.hypot(v.x, v.y) || 1;
+      nx = (v.x / length) * 4;
+      ny = (v.y / length) * 4;
+    }
+    const mx = 1 - 56 / (this.width * 0.5),
+      my = 1 - 92 / (this.height * 0.5);
+    const scale = 1 / Math.max(Math.abs(nx) / mx, Math.abs(ny) / my, 1e-6);
+    const o = slot * CUE_STRIDE;
+    this.sight.cues[o] = (nx * scale * 0.5 + 0.5) * this.width;
+    this.sight.cues[o + 1] = (0.5 - ny * scale * 0.5) * this.height;
+    this.sight.cues[o + 2] = Math.atan2(-ny, nx);
+    this.sight.cues[o + 3] = kind;
+    this.sight.cues[o + 4] = 1;
+    return slot + 1;
+  }
+  /** Fill one lead-mark slot: where the sight must be laid to hit this target. */
+  private pip(
+    slot: number,
+    target: Vec & { vx: number; vy: number; vz: number },
+    kind: number,
+    tolerance: number,
+  ) {
+    if (slot >= PIP_SLOTS) return slot;
+    const lead = leadPoint(this.eye, target, this.lead);
+    const dx = lead.x - this.eye.x,
+      dy = lead.y - this.eye.y,
+      dz = lead.z - this.eye.z;
+    const range = Math.hypot(dx, dy, dz);
+    const cos = (dx * this.dir.x + dy * this.dir.y + dz * this.dir.z) / range;
+    if (cos < 0.2 || range > 1150) return slot;
+    const v = this.point.set(lead.x, lead.y, lead.z).project(this.camera);
+    if (Math.abs(v.x) > 1.02 || Math.abs(v.y) > 1.02) return slot;
+    const on = Math.acos(Math.min(1, cos)) < tolerance / range;
+    const o = slot * PIP_STRIDE;
+    this.sight.pips[o] = (v.x * 0.5 + 0.5) * this.width;
+    this.sight.pips[o + 1] = (0.5 - v.y * 0.5) * this.height;
+    this.sight.pips[o + 2] = on ? 2 : 1;
+    this.sight.pips[o + 3] = kind;
+    if (on) this.sight.onTarget = true;
+    return slot + 1;
   }
   render(s: FlakState, zoom: boolean, reducedMotion = false) {
     if (this.disposed) return;
     const dt = Math.max(0, Math.min(0.15, s.time - this.previous));
     this.previous = s.time;
-    this.effects(s.events);
+    const d = aimDirection(s, this.dir),
+      eye = eyePosition(s, this.eye);
+    this.effects(s.events, s, reducedMotion);
     s.events = [];
-    this.smokeClock += dt;
     this.ambientClock += dt;
-    this.flash = Math.max(0, this.flash - dt * 18);
-    this.shake = Math.max(0, this.shake - dt * 2);
-    const d = aimDirection(s),
-      eye = eyePosition(s);
+    this.flash = Math.max(0, this.flash - dt * 16);
+    this.kick *= Math.exp(-dt * 13);
+    this.shake = Math.max(0, this.shake - dt * 1.7);
+    const shake = reducedMotion ? 0 : this.shake;
+    const kick = reducedMotion ? 0 : this.kick;
     this.camera.position.set(
-      eye.x,
-      eye.y + (reducedMotion ? 0 : Math.sin(s.time * 51) * this.shake * 0.13),
-      eye.z,
+      eye.x + Math.sin(s.time * 47) * shake * 0.1 - d.x * kick * 0.018,
+      eye.y + Math.sin(s.time * 61 + 1) * shake * 0.14 - d.y * kick * 0.018,
+      eye.z + Math.sin(s.time * 53 + 2) * shake * 0.1 - d.z * kick * 0.018,
     );
     this.camera.up.set(0, 1, 0);
     this.camera.lookAt(eye.x + d.x * 500, eye.y + d.y * 500, eye.z + d.z * 500);
-    const wantedFov = zoom ? 35 : this.camera.aspect < 0.85 ? 70 : 59;
+    if (kick > 0.001 || shake > 0.001) {
+      this.camera.rotateX(
+        kick * 0.0028 + Math.sin(s.time * 71) * shake * 0.008,
+      );
+      this.camera.rotateZ(
+        Math.sin(s.time * 113) * kick * 0.0022 +
+          Math.sin(s.time * 43) * shake * 0.012,
+      );
+    }
+    const wantedFov = zoom ? 34 : this.camera.aspect < 0.85 ? 72 : 58;
     const nextFov =
       s.status === 'playing'
         ? T.MathUtils.damp(
@@ -574,10 +1088,19 @@ export class FlakScene {
       this.camera.fov = nextFov;
       this.camera.updateProjectionMatrix();
     }
+    this.camera.updateMatrixWorld();
     this.weapon.yaw.rotation.y = -s.yaw;
     this.weapon.cradle.rotation.x = s.pitch;
-    this.weapon.cradle.position.z = this.flash * 0.035;
-    this.light.intensity = this.flash * 9;
+    let recoiling = 0;
+    for (let i = 0; i < 4; i++) {
+      this.recoil[i] *= Math.exp(-dt * 20);
+      recoiling += this.recoil[i];
+      this.weapon.barrels[i].position.z = -0.8 + this.recoil[i] * 0.11;
+      this.flashClock[i] = Math.max(0, this.flashClock[i] - dt);
+      this.weapon.flashes[i].visible = this.flashClock[i] > 0;
+    }
+    this.weapon.cradle.position.z = recoiling * 0.012;
+    this.light.intensity = this.flash * 22;
     this.shells.count = Math.min(48, s.fired);
     this.activeIds.clear();
     for (let i = 0; i < s.planes.length; i++)
@@ -587,43 +1110,83 @@ export class FlakScene {
         slot.id = -1;
         slot.root.visible = false;
       }
+    this.sight.pips.fill(0);
+    this.sight.cues.fill(0);
+    this.sight.onTarget = false;
+    let pips = 0,
+      cues = 0;
+    const playing = s.status === 'playing';
+    // Bombs first: they are the most urgent thing in the sky.
+    if (playing)
+      for (let i = 0; i < s.bombs.length; i++) {
+        const b = s.bombs[i];
+        pips = this.pip(pips, b, 1, 5);
+        cues = this.cue(cues, b.x, b.y, b.z, 3);
+      }
     for (const p of s.planes) {
       let slot = this.planes.find((v) => v.id === p.id);
       if (!slot) {
         slot = this.planes.find((v) => v.id === -1 && v.kind === p.kind);
         if (!slot) continue;
         slot.id = p.id;
+        slot.trail = 0;
       }
       slot.root.visible = true;
       slot.root.position.set(p.x, p.y, p.z);
+      const tumble = Math.sin(p.id * 12.9898) > 0 ? 1 : -1;
       slot.root.rotation.set(
         p.falling
-          ? -0.1 - p.falling * 0.09
+          ? -0.12 - Math.min(1.05, p.falling * 0.2)
           : Math.atan2(p.vy, Math.hypot(p.vx, p.vz)) +
               Math.sin(p.age * 0.3) * 0.01,
-        Math.atan2(-p.vx, -p.vz),
+        Math.atan2(-p.vx, -p.vz) + (p.falling ? tumble * p.falling * 0.08 : 0),
         p.falling
-          ? Math.sin(p.id) * p.falling * 0.3
+          ? tumble * p.falling * (0.55 + (p.id % 3) * 0.3)
           : Math.sin(p.age * 0.4) * 0.025,
         'YXZ',
       );
       for (const prop of slot.props)
         prop.rotation.z = s.time * (p.health > 0 ? 41 : 12);
-      if (p.hit && this.smokeClock > 0.095) {
-        const point = this.smokePoint.set(p.hit.x, p.hit.y, p.hit.z); // Impact offset starts at the damaged part and follows the wreck.
-        point.applyAxisAngle(FLAK_UP, -slot.root.rotation.y);
-        point.applyEuler(slot.root.rotation);
-        point.add(slot.root.position);
-        this.puff(
-          point,
-          p.health <= 0 ? 5 : 2.5,
-          p.health <= 0 ? 8 : 4,
-          p.health <= 0 ? 0.08 : 0.28,
-        );
-        if (p.health <= 0) this.puff(point, 2.2, 0.22, 1, true);
+      if (p.health > 0 && playing) {
+        pips = this.pip(pips, p, 0, p.kind === 'fighter' ? 5 : 7);
+        cues = this.cue(cues, p.x, p.y, p.z, CUE_KIND[p.kind]);
+      }
+      if (p.hit) {
+        slot.trail += dt;
+        const dead = p.health <= 0;
+        const every = dead ? 0.05 : 0.1;
+        if (slot.trail > every) {
+          slot.trail = 0;
+          // The impact offset starts at the damaged part and follows the wreck.
+          const point = this.point.set(p.hit.x, p.hit.y, p.hit.z);
+          point.applyAxisAngle(FLAK_UP, -slot.root.rotation.y);
+          point.applyEuler(slot.root.rotation);
+          point.add(slot.root.position);
+          const hurt = p.health <= (p.kind === 'fighter' ? 1 : 2);
+          if (dead) {
+            const smoke = this.smokePuff(point, 7, 5.5, 0.06, 0.9);
+            smoke.grow = 0.5;
+            const flame = this.fire(point, 6.5, 0.24, 1.25);
+            flame.vx = p.vx * 0.6;
+            flame.vz = p.vz * 0.6;
+          } else {
+            const smoke = this.smokePuff(
+              point,
+              hurt ? 4.2 : 3,
+              hurt ? 4 : 3,
+              hurt ? 0.14 : 0.36,
+              hurt ? 0.8 : 0.55,
+            );
+            smoke.grow = 0.5;
+            if (hurt) {
+              const flame = this.fire(point, 3.4, 0.16, 1.1);
+              flame.vx = p.vx * 0.8;
+              flame.vz = p.vz * 0.8;
+            }
+          }
+        }
       }
     }
-    if (this.smokeClock > 0.095) this.smokeClock = 0;
     this.activeIds.clear();
     for (let i = 0; i < s.troops.length; i++)
       this.activeIds.add(s.troops[i].id);
@@ -649,11 +1212,17 @@ export class FlakScene {
         t.health > 0 ? 1 : 1.7,
         t.health > 0 ? Math.max(0.08, opening) : 0.2,
       );
+      // Only the ones about to touch down earn a warning.
+      if (playing && t.health > 0 && t.y < 70)
+        cues = this.cue(cues, t.x, t.y + 5, t.z, 4);
     }
     let tracerCount = 0;
+    let flashCount = 0;
     for (let i = 0; i < s.rounds.length && tracerCount < 40; i++) {
       const r = s.rounds[i];
-      const scale = 0.025;
+      const range = Math.hypot(r.x - eye.x, r.y - eye.y, r.z - eye.z);
+      // The streak grows out of the muzzle rather than starting behind it.
+      const scale = Math.min(0.03, r.age);
       this.tracers.set(
         tracerCount++,
         r.x - r.vx * scale,
@@ -662,28 +1231,45 @@ export class FlakScene {
         r.x,
         r.y,
         r.z,
-        0.09,
-        1.85,
-        1.45,
-        0.75,
-        0.95,
+        Math.max(0.03, range * 0.0026),
+        3.2,
+        2.1,
+        0.7,
+        Math.min(1, range / 40),
+      );
+      // A glowing head keeps each shell visible as it recedes down the sight line.
+      const glow = range * 0.0085;
+      this.flashes.set(
+        flashCount++,
+        r.x,
+        r.y,
+        r.z,
+        glow,
+        glow,
+        3,
+        1.7,
+        0.5,
+        Math.min(0.9, range / 60),
+        0,
+        0.3,
       );
     }
     for (let i = 0; i < s.enemyRounds.length && tracerCount < 64; i++) {
       const r = s.enemyRounds[i];
+      const range = Math.hypot(r.x - eye.x, r.y - eye.y, r.z - eye.z);
       this.tracers.set(
         tracerCount++,
-        r.x - r.vx * 0.045,
-        r.y - r.vy * 0.045,
-        r.z - r.vz * 0.045,
+        r.x - r.vx * 0.05,
+        r.y - r.vy * 0.05,
+        r.z - r.vz * 0.05,
         r.x,
         r.y,
         r.z,
-        0.1,
-        1.9,
-        0.8,
-        0.38,
-        0.95,
+        Math.max(0.12, range * 0.003),
+        2.6,
+        0.7,
+        0.3,
+        1,
       );
     }
     this.tracers.commit(tracerCount);
@@ -697,75 +1283,104 @@ export class FlakScene {
         0,
         'YXZ',
       );
-      this.object.scale.setScalar(1.1);
+      this.object.scale.setScalar(3.2);
       this.object.updateMatrix();
       this.bombs.setMatrixAt(i, this.object.matrix);
     }
     if (this.bombs.count > 0) this.bombs.instanceMatrix.needsUpdate = true;
+    let chunkCount = 0;
+    for (const c of this.chunkState) {
+      if (c.life <= 0) continue;
+      c.life -= dt;
+      c.vy -= 9.81 * dt;
+      c.x += c.vx * dt;
+      c.y += c.vy * dt;
+      c.z += c.vz * dt;
+      c.rx += c.wx * dt;
+      c.ry += c.wy * dt;
+      if (c.y < 0) c.life = 0;
+      this.object.position.set(c.x, c.y, c.z);
+      this.object.rotation.set(c.rx, c.ry, c.rz);
+      this.object.scale.set(c.size * 1.8, c.size * 0.18, c.size);
+      this.object.updateMatrix();
+      this.chunks.setMatrixAt(chunkCount++, this.object.matrix);
+    }
+    if (chunkCount || this.chunks.count)
+      this.chunks.instanceMatrix.needsUpdate = true;
+    this.chunks.count = chunkCount;
     if (this.ambientClock > 2.3) {
+      // Other batteries along the coast are firing too.
       this.ambientClock = 0;
       const t = s.time;
-      this.puff(
-        {
-          x: Math.sin(t * 3.17) * 620,
-          y: 200 + Math.sin(t * 1.83) * 80,
-          z: -700 - Math.cos(t) * 220,
-        },
+      const p = this.emit(
+        false,
+        Math.sin(t * 3.17) * 620,
+        200 + Math.sin(t * 1.83) * 80,
+        -700 - Math.cos(t) * 220,
         14,
         11,
         0.12,
+        0.12,
+        0.12,
+        0.72,
       );
+      p.grow = 0.25;
     }
-    let write = 0;
     let smokeCount = 0;
-    let flashCount = 0;
-    for (let i = 0; i < this.puffs.length; i++) {
-      const p = this.puffs[i];
+    for (const p of this.particles) {
+      if (!p.live) continue;
       p.age += dt;
-      if (p.age >= p.life) continue;
-      if (!p.glow) {
-        p.at.x += dt * 3;
-        p.at.y += dt * 1.8;
-        p.rot += p.spin * dt;
+      if (p.age >= p.life) {
+        p.live = false;
+        continue;
       }
-      const size = p.size * (1 + p.age * 0.25);
-      const alpha = 1 - p.age / p.life;
+      if (p.drag) {
+        const keep = Math.exp(-p.drag * dt);
+        p.vx *= keep;
+        p.vy *= keep;
+        p.vz *= keep;
+      }
+      p.vy -= p.gravity * dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.z += p.vz * dt;
+      if (!p.glow) p.rot += p.spin * dt;
+      const size = Math.max(0.01, p.size * (1 + p.age * p.grow));
+      const fade = 1 - p.age / p.life;
       if (p.glow) {
-        if (flashCount < this.flashes.capacity) {
+        if (flashCount < this.flashes.capacity)
           this.flashes.set(
             flashCount++,
-            p.at.x,
-            p.at.y,
-            p.at.z,
+            p.x,
+            p.y,
+            p.z,
             size,
             size,
-            2.8,
-            1.35,
-            0.35,
-            alpha * 0.95,
+            p.r,
+            p.g,
+            p.b,
+            fade * p.alpha,
             p.rot,
             p.seed,
           );
-        }
       } else if (smokeCount < this.smoke.capacity) {
+        // Smoke thins quickly at first, then lingers.
         this.smoke.set(
           smokeCount++,
-          p.at.x,
-          p.at.y,
-          p.at.z,
+          p.x,
+          p.y,
+          p.z,
           size,
           size,
-          p.shade,
-          p.shade,
-          p.shade * 0.98,
-          alpha * 0.72,
+          p.r,
+          p.g,
+          p.b,
+          Math.min(1, fade * 1.6) * p.alpha,
           p.rot,
           p.seed,
         );
       }
-      this.puffs[write++] = p;
     }
-    this.puffs.length = write;
     this.smoke.commit(smokeCount, s.time);
     this.flashes.commit(flashCount, s.time);
     this.clouds.material.uniforms.uTime.value = s.time;
@@ -799,6 +1414,6 @@ export class FlakScene {
     this.art.dispose();
     this.renderer.dispose();
     this.renderer.forceContextLoss();
-    this.puffs = [];
+    for (const p of this.particles) p.live = false;
   }
 }

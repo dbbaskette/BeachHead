@@ -99,8 +99,8 @@ void test('audio is gesture-started, bounded, quiet on pause, reused on retry an
     assert.equal(AirAudio.live, 1);
     const b = startAirBattle();
     for (let i = 0; i < 40; i++) audio.event({ type: 'damage', amount: 10 }, b);
-    assert.equal(audio.count, 12);
-    assert.equal(c.sources.filter((s) => !s.stopped).length, 13);
+    assert.equal(audio.count, 16);
+    assert.equal(c.sources.filter((s) => !s.stopped).length, 17);
     audio.setPaused(true);
     assert.equal(audio.count, 0);
     assert.equal(c.gains[0].gain.value, 0);

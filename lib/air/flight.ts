@@ -1,9 +1,15 @@
 import type { Aircraft, AirBattle, AirInput, Vec3 } from './types';
+import { terrainHeight } from './targets';
 export const SPEED = 65;
 export const CORRIDOR = 220;
 export const MIN_ALTITUDE = 34;
 export const MAX_ALTITUDE = 140;
 export const PASS_SECONDS = 40;
+export const CRUISE_ALTITUDE = 72;
+export const BOMBS_PER_PASS = 4;
+/** Pointed aim is held inside a forward cone so the guns stay believable. */
+export const AIM_NEAR = 110;
+export const AIM_FAR = 720;
 export const CENTERS = [-170, 130, -190];
 export const GUNS: readonly Vec3[] = [
   { x: -5.2, y: -0.15, z: -1.4 },
@@ -46,15 +52,17 @@ export function hardpoint(f: Aircraft, local: Vec3): Vec3 {
 }
 export function createAircraft(): Aircraft {
   return {
-    position: { x: CENTERS[0], y: 85, z: 1690 },
+    position: { x: CENTERS[0], y: CRUISE_ALTITUDE, z: 1690 },
     velocity: { x: 0, y: 0, z: -SPEED },
     heading: 0,
     pitch: 0,
     bank: 0,
     offset: 0,
     desiredOffset: 0,
-    desiredAltitude: 85,
+    desiredAltitude: CRUISE_ALTITUDE,
     lateralSpeed: 0,
+    aim: null,
+    locked: null,
   };
 }
 export function steerRelative(
@@ -91,16 +99,30 @@ export function fly(b: AirBattle, input: AirInput, dt: number) {
     const z = next === 1 ? -1300 : 1300;
     f.position = {
       x: mix(b.turnFrom.x, CENTERS[next], ease),
-      y: mix(b.turnFrom.y, 85, ease),
+      y: mix(b.turnFrom.y, CRUISE_ALTITUDE, ease),
       z: z + (next === 1 ? -1 : 1) * Math.sin(Math.PI * t) * 180,
     };
     f.heading = b.turnHeading + Math.PI * ease;
     f.bank = -Math.sin(Math.PI * t) * 0.5;
     f.pitch = 0;
     f.velocity = { x: 0, y: 0, z: 0 };
+    f.aim = null;
+    f.locked = null;
     return;
   }
+  const pointed = b.phase !== 'exit' ? resolveAim(b, input.aim) : null;
+  if (!pointed) {
+    f.aim = null;
+    f.locked = null;
+  }
   if (b.phase !== 'exit') {
+    // A pointed aim steers the aircraft toward it; the stick remains a direct nudge.
+    if (pointed)
+      f.desiredOffset = clamp(
+        (pointed.x - CENTERS[b.pass]) * Math.cos(route),
+        -CORRIDOR,
+        CORRIDOR,
+      );
     f.desiredOffset = clamp(
       f.desiredOffset + clamp(input.x, -1, 1) * 65 * dt,
       -CORRIDOR,
@@ -112,7 +134,9 @@ export function fly(b: AirBattle, input: AirInput, dt: number) {
       MAX_ALTITUDE,
     );
   }
-  const desired = clamp((f.desiredOffset - f.offset) * 2.4, -45, 45);
+  const desired = pointed
+    ? clamp((f.desiredOffset - f.offset) * 0.6, -62, 62)
+    : clamp((f.desiredOffset - f.offset) * 2.4, -45, 45);
   f.lateralSpeed = mix(f.lateralSpeed, desired, 1 - Math.exp(-dt * 5));
   const vy = clamp((f.desiredAltitude - f.position.y) * 2, -20, 20);
   f.offset = clamp(f.offset + f.lateralSpeed * dt, -CORRIDOR, CORRIDOR);
@@ -127,4 +151,59 @@ export function fly(b: AirBattle, input: AirInput, dt: number) {
   f.heading = route + Math.atan2(f.lateralSpeed, SPEED) * 0.55;
   f.pitch = mix(f.pitch, Math.atan2(vy, SPEED), 1 - Math.exp(-dt * 4));
   f.bank = mix(f.bank, -f.lateralSpeed / 90, 1 - Math.exp(-dt * 5));
+}
+
+/** Clamp a pointed aim to the forward cone and snap it to a nearby live target. */
+export function resolveAim(b: AirBattle, aim: AirInput['aim']) {
+  const f = b.aircraft;
+  if (
+    !aim ||
+    !Number.isFinite(aim.x) ||
+    !Number.isFinite(aim.z) ||
+    b.phase === 'turn'
+  )
+    return null;
+  const dir = b.pass === 1 ? -1 : 1;
+  const ahead = clamp((f.position.z - aim.z) * dir, AIM_NEAR, AIM_FAR);
+  const reach = ahead * 0.62 + 24;
+  const lateral = clamp((aim.x - f.position.x) * dir, -reach, reach);
+  const point = {
+    x: f.position.x + lateral * dir,
+    y: 0,
+    z: f.position.z - ahead * dir,
+  };
+  point.y = terrainHeight(point.x, point.z);
+  const assist = clamp(aim.assist ?? 14, 0, 60);
+  let best = assist,
+    locked: AirBattle['targets'][number] | null = null;
+  if (assist > 0)
+    for (const t of b.targets) {
+      if (!t.active || t.health <= 0) continue;
+      const gap = Math.hypot(
+        Math.max(0, Math.abs(t.position.x - point.x) - t.half.x),
+        Math.max(0, Math.abs(t.position.z - point.z) - t.half.z),
+      );
+      if (gap < best) {
+        best = gap;
+        locked = t;
+      }
+    }
+  if (locked) {
+    // Lead the deck by the bullet's short flight so a held burst stays on a moving craft.
+    const flight =
+      Math.hypot(
+        locked.position.x - f.position.x,
+        locked.position.z - f.position.z,
+      ) / 640;
+    f.aim = {
+      x: locked.position.x + locked.velocity.x * flight,
+      y: locked.position.y + locked.half.y,
+      z: locked.position.z + locked.velocity.z * flight,
+    };
+    f.locked = locked.id;
+  } else {
+    f.aim = point;
+    f.locked = null;
+  }
+  return point;
 }

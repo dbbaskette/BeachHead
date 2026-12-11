@@ -13,7 +13,9 @@ const SOLDIER_HEIGHT = 2.3;
 const MAX_ACTIVE = 48;
 const MAX_CORPSES = 18;
 const MAX_VISIBLE = 66;
-const DISTANT_SHADOW_Z = -85;
+// With the sun low, a soldier's shadow is several times his height: it is what
+// makes a distant figure readable against the sand.
+const DISTANT_SHADOW_Z = -118;
 
 export type Pose = 'run' | 'cover' | 'crawl' | 'peek' | 'dugout' | 'down';
 
@@ -253,14 +255,23 @@ export class InfantryRenderer {
             '#include <map_fragment>',
             `#include <map_fragment>
             float fabricDetail = clamp(dot(diffuseColor.rgb, vec3(.299,.587,.114)) * .38 + .64, .58, .96);
-            vec3 fieldWool = vec3(.19,.225,.16) * fabricDetail;
+            vec3 fieldWool = vec3(.17,.245,.125) * fabricDetail;
             vec3 bootLeather = vec3(.075,.056,.04) * fabricDetail;
             float cloth = 1. - smoothstep(.80,.87,vUniformHeight);
             diffuseColor.rgb = mix(diffuseColor.rgb, mix(bootLeather, fieldWool, smoothstep(.12,.20,vUniformHeight)), cloth);
           `,
           );
+          // A warm edge light, strongest on up-facing edges, lifts each figure
+          // off the sand behind it at every range.
+          shader.fragmentShader = shader.fragmentShader.replace(
+            '#include <emissivemap_fragment>',
+            `#include <emissivemap_fragment>
+            float rimFacing = 1. - clamp(dot(normal, normalize(vViewPosition)), 0., 1.);
+            totalEmissiveRadiance += vec3(1.,.82,.58) * pow(rimFacing, 2.6) * (.34 + .3 * normal.y);
+          `,
+          );
         };
-        material.customProgramCacheKey = () => 'wwii-field-uniform-v2';
+        material.customProgramCacheKey = () => 'wwii-field-uniform-v3';
       }
     });
     // Precompute bind-pose bone-local transforms and padded culling spheres once.

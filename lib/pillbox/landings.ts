@@ -3,6 +3,7 @@ import {
   WAVE_COUNTS,
   type LandingCraft,
   type PillboxBattle,
+  type PillboxEvent,
 } from './types';
 import { beachHeight } from './terrain';
 export const BERTH_Z = -140;
@@ -44,7 +45,11 @@ export function createLandingCraft(wave: number): LandingCraft[] {
     };
   });
 }
-export function updateLandingCraft(battle: PillboxBattle, dt: number) {
+export function updateLandingCraft(
+  battle: PillboxBattle,
+  dt: number,
+  events?: PillboxEvent[],
+) {
   for (const craft of battle.landingCraft) {
     if (craft.jamTimer > 0) {
       craft.jamTimer = Math.max(0, craft.jamTimer - dt);
@@ -55,7 +60,10 @@ export function updateLandingCraft(battle: PillboxBattle, dt: number) {
       if (craft.z === BERTH_Z) craft.phase = 'lowering';
     } else if (craft.phase === 'lowering') {
       craft.ramp = Math.min(1, craft.ramp + dt / 1.2);
-      if (craft.ramp === 1) craft.phase = 'unloading';
+      if (craft.ramp === 1) {
+        craft.phase = 'unloading';
+        events?.push({ type: 'ramp-down', x: craft.x, z: craft.z + 6 });
+      }
     } else if (
       craft.phase === 'unloading' &&
       craft.passengers === 0 &&

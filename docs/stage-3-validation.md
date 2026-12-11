@@ -2,6 +2,8 @@
 
 > Stage numbering note: air assault is now Stage 2; beach defense is Stage 3. Earlier entries below refer to the numbering at the time of validation.
 
+> Rules note, 2026-12-11: the stage now defaults to a chase camera with point-to-aim flying, automatic altitude, four bombs rearmed on every pass, and lighter flak. The figures below were measured under the earlier six-bomb cockpit rules and have not been re-measured. See [the playability review](playability-review-2026-12-11.md).
+
 Implementation: guided attack passes, six ballistic bombs, twin guns, flak, persistent targets, a final command transport, standalone menu entry and campaign continuation. This report distinguishes automated/browser evidence from checks requiring additional hardware or listening.
 
 ## Simulation and lifecycle evidence

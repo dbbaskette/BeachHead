@@ -1,9 +1,14 @@
 import { createLandingCraft, nextInfantryId } from './landings';
 import {
+  JEEP_FIRST_DELAY,
   PLAYER_GRENADE_FLIGHT,
   PLAYER_GRENADE_RANGE,
+  STREAK_BONUS,
+  STREAK_BONUS_CAP,
+  STREAK_WINDOW,
   SUPPORT_REQUIRED,
   WAVE_COUNTS,
+  emptyWaveStats,
   type Infantry,
   type PillboxBattle,
   type PillboxEvent,
@@ -21,8 +26,28 @@ export function stopInfantry(
   s.timer = 0;
   s.exposed = false;
   b.kills++;
-  b.score += 100 + b.wave * 25 + (s.role && s.role !== 'rifle' ? 150 : 0);
-  events.push({ type: 'down', id: s.id, x: s.x, z: s.z });
+  b.streak = b.time <= b.streakUntil ? b.streak + 1 : 1;
+  b.streakUntil = b.time + STREAK_WINDOW;
+  b.bestStreak = Math.max(b.bestStreak, b.streak);
+  b.waveStats.kills++;
+  b.waveStats.bestStreak = Math.max(b.waveStats.bestStreak, b.streak);
+  const role = s.role ?? 'rifle';
+  // Quick successive kills pay a rising bonus: bursts that sweep a squad score best.
+  const points =
+    100 +
+    b.wave * 25 +
+    (role !== 'rifle' ? 150 : 0) +
+    Math.min(STREAK_BONUS_CAP, b.streak - 1) * STREAK_BONUS;
+  b.score += points;
+  events.push({
+    type: 'down',
+    id: s.id,
+    x: s.x,
+    z: s.z,
+    role,
+    streak: b.streak,
+    points,
+  });
 }
 
 export function stopJeep(
@@ -35,6 +60,7 @@ export function stopJeep(
   j.phase = 'wreck';
   j.passengers = 0;
   b.vehiclesStopped++;
+  b.waveStats.vehicles++;
   b.score += 400;
   events.push({ type: 'jeep-destroyed', x: j.x, z: j.z });
 }
@@ -113,7 +139,7 @@ export function updatePlayerWeapons(
     while (strike.passes < 13 && strike.age >= 2 + strike.passes * 0.13) {
       const x = strike.x - 24 + strike.passes * 4;
       areaDamage(b, x, strike.z, 5.5, events);
-      events.push({ type: 'player-blast', x, z: strike.z });
+      events.push({ type: 'player-blast', x, z: strike.z, strafe: true });
       strike.passes++;
     }
     if (strike.age >= 5) b.airStrike = null;
@@ -159,7 +185,10 @@ export function chooseSupplies(
     nextInfantryId(b.wave, i),
   );
   b.jeepSpawned = 0;
-  b.jeepTimer = 5;
+  b.jeepTimer = JEEP_FIRST_DELAY[b.wave - 1] ?? 6;
+  b.streak = 0;
+  b.streakUntil = 0;
+  b.waveStats = emptyWaveStats();
   b.status = 'playing';
   b.message = `Wave ${b.wave}. New landing craft approaching.`;
   return true;

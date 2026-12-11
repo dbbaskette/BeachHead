@@ -38,6 +38,7 @@ export interface Infantry {
   attackTimer?: number;
   emplacement?: 'setting-up' | 'firing';
   setupTimer?: number;
+  peekShots?: number;
 }
 export interface LandingCraft {
   id: number;
@@ -52,6 +53,7 @@ export interface LandingCraft {
   jamTimer: number;
   gunnerHealth: number;
   attackTimer: number;
+  bursts?: number;
 }
 export interface Jeep {
   id: number;
@@ -90,6 +92,20 @@ export function grenadeFlight(g: Grenade) {
   return g.kind === 'mortar' ? 3.4 : GRENADE_FLIGHT;
 }
 export const JEEP_HEALTH = 18;
+/** Seconds before the first reinforcement jeep of each wave; wave one leaves time to learn the gun. */
+export const JEEP_FIRST_DELAY = [20, 10, 6] as const;
+export const JEEP_INTERVAL = 9;
+export const GRENADE_DAMAGE = 10;
+export const MORTAR_DAMAGE = 8;
+export const GRENADE_WINDUP = 1.8;
+/** Kills within this many seconds of each other extend a streak. */
+export const STREAK_WINDOW = 3.5;
+export const STREAK_BONUS = 20;
+export const STREAK_BONUS_CAP = 5;
+/** Only every other rifleman carries a grenade for the final approach. */
+export function carriesGrenade(id: number) {
+  return id % 2 === 0;
+}
 export const GRENADE_FLIGHT = 2.2;
 export function grenadeImpactPoint(id: number) {
   return { x: ((id % 3) - 1) * 4, z: -14 + (id % 2) * 1.2 };
@@ -99,6 +115,25 @@ export const SMOKE_LIFETIME = 12;
 export interface SmokeGrenade extends Grenade {
   targetX: number;
   targetZ: number;
+}
+export type DamageSource =
+  | 'rifle'
+  | 'machine-gun'
+  | 'craft-gunner'
+  | 'grenade'
+  | 'mortar'
+  | 'breach';
+/** Per-wave tallies shown on the resupply screen. */
+export interface WaveStats {
+  kills: number;
+  shots: number;
+  hits: number;
+  damage: number;
+  vehicles: number;
+  bestStreak: number;
+}
+export function emptyWaveStats(): WaveStats {
+  return { kills: 0, shots: 0, hits: 0, damage: 0, vehicles: 0, bestStreak: 0 };
 }
 export interface PillboxBattle {
   status: PillboxStatus;
@@ -136,15 +171,38 @@ export interface PillboxBattle {
   supportCredit: number;
   airSupportCharges: number;
   airStrike: AirStrike | null;
+  /** Consecutive kills, each within STREAK_WINDOW of the last. */
+  streak: number;
+  streakUntil: number;
+  bestStreak: number;
+  waveStats: WaveStats;
 }
 export type PillboxEvent =
   | { type: 'shot'; x: number; z: number; hit: boolean; vehicle?: boolean }
-  | { type: 'down'; id: number; x: number; z: number }
+  | {
+      type: 'down';
+      id: number;
+      x: number;
+      z: number;
+      role: NonNullable<Infantry['role']>;
+      streak: number;
+      points: number;
+    }
   | { type: 'breach'; x: number; z: number }
+  | {
+      type: 'bunker-damage';
+      amount: number;
+      source: DamageSource;
+      x: number;
+      z: number;
+    }
+  | { type: 'grenade-thrown'; id: number; x: number; z: number }
+  | { type: 'ramp-down'; x: number; z: number }
+  | { type: 'jeep-inbound'; x: number; z: number; side: number }
   | { type: 'wave'; wave: number }
   | { type: 'jeep-destroyed'; x: number; z: number }
   | { type: 'grenade-impact'; x: number; z: number }
-  | { type: 'player-blast'; x: number; z: number }
+  | { type: 'player-blast'; x: number; z: number; strafe?: boolean }
   | { type: 'enemy-fire'; x: number; z: number; heavy?: boolean }
   | { type: 'mortar-launch'; x: number; z: number }
   | { type: 'support-ready' | 'wave-cleared' }

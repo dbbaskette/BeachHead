@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "side-tab",
+        "value": "*",
+        "files": [
+          "app/flak.css"
+        ],
+        "createdAt": "2026-12-11T19:59:53.031Z",
+        "reason": "Claude triage: remaining matches are CSS border triangles for the off-screen threat arrows (.flak-cue::before), not card accents"
+      }
+    ]
+  }
+}

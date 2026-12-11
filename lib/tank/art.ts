@@ -2,7 +2,7 @@ import * as T from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { AirArt } from '../air/art';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import type { Cover, EnemyKind } from './map';
+import type { Cover, EnemyKind, PropKind } from './map';
 const _uvPos = new T.Vector3();
 const _uvNorm = new T.Vector3();
 
@@ -265,18 +265,196 @@ function applyArmorWeathering(mat: T.MeshStandardMaterial) {
   mat.customProgramCacheKey = () => 'tank-armor-mud-v1';
 }
 
+export const SHOP_NAMES = ['BOULANGERIE', 'CAFÉ DU PONT', 'TABAC', 'ÉPICERIE'];
+/** Painted fascia boards: four names stacked in one atlas. */
+function shopSigns(a: Pick<AirArt, 'textures' | 'materials'>) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 256;
+  const c = canvas.getContext('2d')!;
+  const grounds = ['#34463c', '#6b2f27', '#2f3f52', '#4a4032'];
+  SHOP_NAMES.forEach((name, i) => {
+    c.fillStyle = grounds[i];
+    c.fillRect(0, i * 64, 512, 64);
+    c.strokeStyle = '#d9c99a';
+    c.lineWidth = 3;
+    c.strokeRect(6, i * 64 + 6, 500, 52);
+    c.fillStyle = '#e6d8ae';
+    c.font = 'bold 38px Georgia, serif';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.fillText(name, 256, i * 64 + 34, 470);
+  });
+  // Years of weather: fine speckle keeps the lettering from looking printed.
+  for (let i = 0; i < 2600; i++) {
+    c.fillStyle = i % 2 ? '#0000001c' : '#ffffff12';
+    c.fillRect((i * 97) % 512, (i * 57) % 256, 2, 1);
+  }
+  const texture = new T.CanvasTexture(canvas);
+  texture.colorSpace = T.SRGBColorSpace;
+  texture.anisotropy = 4;
+  a.textures.add(texture);
+  const material = new T.MeshStandardMaterial({
+    map: texture,
+    roughness: 0.85,
+  });
+  material.userData.preserveUV = true;
+  a.materials.add(material);
+  return material;
+}
+
+const _m4 = new T.Matrix4();
+const _quat = new T.Quaternion();
+const _euler = new T.Euler();
+const _p3 = new T.Vector3();
+const _s3 = new T.Vector3();
+/** Merge tinted primitives into one vertex-coloured geometry for instancing. */
+export class ColorBuilder {
+  private parts: T.BufferGeometry[] = [];
+  private tint = new T.Color();
+  add(
+    geo: T.BufferGeometry,
+    color: string,
+    p: number[],
+    scale: number[],
+    rotation: number[] = [0, 0, 0],
+  ) {
+    const g = geo.index ? geo.toNonIndexed() : geo.clone();
+    _euler.set(rotation[0], rotation[1], rotation[2]);
+    _m4.compose(
+      _p3.set(p[0], p[1], p[2]),
+      _quat.setFromEuler(_euler),
+      _s3.set(scale[0], scale[1], scale[2]),
+    );
+    g.applyMatrix4(_m4);
+    this.tint.set(color);
+    const count = g.getAttribute('position').count;
+    const colors = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      colors[i * 3] = this.tint.r;
+      colors[i * 3 + 1] = this.tint.g;
+      colors[i * 3 + 2] = this.tint.b;
+    }
+    g.setAttribute('color', new T.BufferAttribute(colors, 3));
+    this.parts.push(g);
+    return this;
+  }
+  build() {
+    const merged = mergeGeometries(this.parts, false);
+    this.parts.forEach((g) => g.dispose());
+    this.parts = [];
+    if (!merged) throw new Error('Prop geometry could not be merged');
+    return merged;
+  }
+}
+
+/** Crushable street furniture, origin on the ground, one geometry per kind. */
+export function makePropGeometry(
+  a: Pick<AirArt, 'box' | 'cylinder' | 'sphere'>,
+  kind: PropKind,
+) {
+  const b = new ColorBuilder();
+  const { box, cylinder, sphere } = a;
+  if (kind === 'crate') {
+    b.add(box, '#8d7653', [0, 0.45, 0], [0.9, 0.9, 0.9]);
+    for (const y of [0.12, 0.45, 0.78])
+      b.add(box, '#6f5b3f', [0, y, 0], [0.96, 0.09, 0.96]);
+    b.add(box, '#d8d0b4', [0, 0.6, 0.455], [0.4, 0.18, 0.01]);
+  } else if (kind === 'barrel') {
+    b.add(cylinder, '#55604f', [0, 0.5, 0], [0.36, 1, 0.36]);
+    for (const y of [0.2, 0.8])
+      b.add(cylinder, '#3c4439', [0, y, 0], [0.385, 0.06, 0.385]);
+    b.add(cylinder, '#30362e', [0.14, 1.01, 0.1], [0.06, 0.04, 0.06]);
+  } else if (kind === 'sign') {
+    b.add(cylinder, '#5c4c38', [0, 1.3, 0], [0.06, 2.6, 0.06]);
+    b.add(box, '#ded8c2', [0.42, 2.25, 0], [1.25, 0.3, 0.05]);
+    b.add(box, '#2c3430', [0.42, 2.25, 0.03], [0.95, 0.06, 0.02]);
+    b.add(box, '#ded8c2', [-0.3, 1.82, 0], [1, 0.26, 0.05], [0, 0.5, 0]);
+    b.add(box, '#2c3430', [-0.3, 1.82, 0.03], [0.7, 0.05, 0.02], [0, 0.5, 0]);
+  } else if (kind === 'cart') {
+    b.add(box, '#7f6a4b', [0, 0.95, 0], [1.4, 0.14, 2.5]);
+    for (const x of [-0.7, 0.7])
+      b.add(box, '#6b583e', [x, 1.25, 0], [0.08, 0.5, 2.5]);
+    b.add(box, '#6b583e', [0, 1.25, 1.24], [1.4, 0.5, 0.08]);
+    for (const x of [-0.84, 0.84]) {
+      b.add(
+        cylinder,
+        '#4d4030',
+        [x, 0.62, 0.1],
+        [0.62, 0.09, 0.62],
+        [0, 0, Math.PI / 2],
+      );
+      b.add(
+        cylinder,
+        '#2c2a26',
+        [x, 0.62, 0.1],
+        [0.12, 0.14, 0.12],
+        [0, 0, Math.PI / 2],
+      );
+      b.add(
+        box,
+        '#6b583e',
+        [x * 0.42, 0.78, -2.1],
+        [0.08, 0.08, 1.9],
+        [0.2, 0, 0],
+      );
+    }
+    b.add(sphere, '#b59c58', [0, 1.35, 0.1], [0.62, 0.42, 1.05]);
+  } else if (kind === 'lamp') {
+    b.add(cylinder, '#27302c', [0, 0.25, 0], [0.13, 0.5, 0.13]);
+    b.add(cylinder, '#27302c', [0, 1.9, 0], [0.055, 3.4, 0.055]);
+    b.add(box, '#27302c', [0, 3.5, 0], [0.5, 0.05, 0.05]);
+    b.add(box, '#d6cfae', [0, 3.82, 0], [0.3, 0.42, 0.3]);
+    b.add(box, '#27302c', [0, 4.07, 0], [0.42, 0.08, 0.42]);
+  } else if (kind === 'bale') {
+    b.add(cylinder, '#b59c58', [0, 0.6, 0], [0.85, 1.2, 0.85]);
+    b.add(sphere, '#c2aa63', [0, 1.3, 0], [0.84, 0.72, 0.84]);
+    b.add(cylinder, '#8f7a45', [0, 0.1, 0], [0.95, 0.2, 0.95]);
+  } else if (kind === 'sandbags') {
+    for (let row = 0; row < 3; row++)
+      for (let i = 0; i < 4 - (row % 2); i++)
+        b.add(
+          sphere,
+          row % 2 ? '#a39570' : '#978963',
+          [(i - (3 - (row % 2)) / 2) * 0.62, 0.17 + row * 0.3, 0],
+          [0.34, 0.17, 0.24],
+          [0, (i + row) * 0.13 - 0.2, 0],
+        );
+  } else {
+    b.add(cylinder, '#8f9698', [0, 0.3, 0], [0.2, 0.6, 0.2]);
+    b.add(cylinder, '#7c8385', [0, 0.66, 0], [0.13, 0.14, 0.13]);
+    b.add(cylinder, '#8f9698', [0, 0.75, 0], [0.17, 0.05, 0.17]);
+  }
+  return b.build();
+}
+
 export class TankArt extends AirArt {
   rounded = this.geo(new RoundedBoxGeometry(1, 1, 1, 2, 0.08));
   round = this.geo(new T.SphereGeometry(1, 24, 16));
+  /** Low-polygon mass for foliage that is only ever seen as a clump. */
+  blob = this.geo(new T.IcosahedronGeometry(1, 1));
   stone = this.mat('#a79e89', 0.92);
   altStone = this.mat('#968e7e', 0.92);
   roof = this.mat('#5b666e', 0.88);
   terracottaRoof = this.mat('#875946', 0.88);
   enemyPaint = this.mat('#797663', 0.76);
   dirt = this.mat('#716d4f', 1);
-  leaf = this.mat('#81906b', 0.94);
+  leaf = this.mat('#a9b88c', 0.94);
   foliage = this.geo(new T.PlaneGeometry(1, 1));
-  leaves = this.mat('#99a982', 0.97);
+  leaves = this.mat('#aebd8e', 0.97);
+  /** Rendered and limewashed fronts: the village is not one colour of stone. */
+  walls: T.MeshStandardMaterial[] = [];
+  /** Painted joinery for shutters and doors. */
+  shutters: T.MeshStandardMaterial[] = [];
+  mossRoof = this.mat('#6d7462', 0.9);
+  charred = this.mat('#2b2724', 0.96);
+  rust = this.mat('#644836', 0.9);
+  awning = this.mat('#a8523f', 0.95);
+  hay = this.mat('#b59c58', 1);
+  playerPaint = this.mat('#6c7650', 0.7);
+  /** One vertex-coloured material draws every crushable prop kind. */
+  propMat = new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 });
+  signs?: T.MeshStandardMaterial;
   private cachedMaterials?: Map<string, T.MeshStandardMaterial>;
   constructor() {
     super();
@@ -297,8 +475,33 @@ export class TankArt extends AirArt {
       leafTexture.colorSpace = T.SRGBColorSpace;
       this.textures.add(leafTexture);
       this.leaves.map = leafTexture;
-      this.leaf.map = leafTexture;
-      this.leaf.bumpMap = leafTexture;
+      // Solid masses need an opaque ground under the leaf dabs or the gaps shade black.
+      const solid = document.createElement('canvas');
+      solid.width = solid.height = 256;
+      const sc = solid.getContext('2d')!;
+      sc.fillStyle = '#5f7345';
+      sc.fillRect(0, 0, 256, 256);
+      for (let i = 0; i < 900; i++) {
+        const shade = 78 + ((i * 23) % 80);
+        sc.fillStyle = `rgb(${shade * 0.78},${shade},${shade * 0.5})`;
+        sc.beginPath();
+        sc.ellipse(
+          (i * 97.3) % 256,
+          (i * 61.7) % 256,
+          4 + (i % 5),
+          3 + (i % 3),
+          i,
+          0,
+          Math.PI * 2,
+        );
+        sc.fill();
+      }
+      const solidTexture = new T.CanvasTexture(solid);
+      solidTexture.colorSpace = T.SRGBColorSpace;
+      solidTexture.wrapS = solidTexture.wrapT = T.RepeatWrapping;
+      this.textures.add(solidTexture);
+      this.leaf.map = solidTexture;
+      this.leaf.bumpMap = solidTexture;
       this.leaf.bumpScale = 0.14;
     }
     this.leaves.alphaTest = 0.45;
@@ -309,13 +512,29 @@ export class TankArt extends AirArt {
     const stoneDiffuse = this.texture('pillbox-concrete-diffuse.webp', true);
     const stoneNormal = this.texture('pillbox-concrete-normal.webp');
     const stoneRough = this.texture('pillbox-concrete-roughness.webp');
-    for (const s of [this.stone, this.altStone]) {
+    for (const color of [
+      '#d6cab0',
+      '#aaa89c',
+      '#cbb688',
+      '#c3a692',
+      '#d7d4c8',
+      '#918d82',
+    ])
+      this.walls.push(this.mat(color, 0.93));
+    // The concrete albedo is mid-grey; lift the tint so render reads as limewash.
+    for (const wall of this.walls) wall.color.multiplyScalar(1.45);
+    for (const s of [this.stone, this.altStone, ...this.walls]) {
       s.map = stoneDiffuse;
       s.normalMap = stoneNormal;
       s.roughnessMap = stoneRough;
       s.normalScale.set(0.65, 0.65);
       s.userData.worldUVScale = 0.36;
     }
+    for (const color of ['#5d7b8a', '#6a7d59', '#87493b', '#3f5661', '#b7b29e'])
+      this.shutters.push(this.mat(color, 0.82));
+    this.materials.add(this.propMat);
+    this.rust.metalness = 0.3;
+    if (typeof document !== 'undefined') this.signs = shopSigns(this);
 
     this.wood.map = this.texture('deck-color.webp', true);
     this.wood.normalMap = this.texture('deck-normal.webp');
@@ -326,7 +545,7 @@ export class TankArt extends AirArt {
     this.wood.userData.worldUVScale = 0.6;
 
     const tiles = createTilePbrTextures((t) => this.textures.add(t));
-    for (const r of [this.roof, this.terracottaRoof]) {
+    for (const r of [this.roof, this.terracottaRoof, this.mossRoof]) {
       r.map = tiles.map;
       r.normalMap = tiles.normalMap;
       r.roughnessMap = tiles.roughnessMap;
@@ -335,7 +554,7 @@ export class TankArt extends AirArt {
     }
 
     const armor = createArmorPbrTextures((t) => this.textures.add(t));
-    for (const p of [this.olive, this.enemyPaint]) {
+    for (const p of [this.olive, this.enemyPaint, this.playerPaint]) {
       p.map = armor.map;
       p.normalMap = armor.normalMap;
       p.roughnessMap = armor.roughnessMap;
@@ -369,7 +588,9 @@ export function makeTank(a: TankArt, enemy = false) {
     turret = new T.Group(),
     barrel = new T.Group(),
     sprockets: T.Mesh[] = [];
-  const paint = enemy ? (a.enemyPaint ?? a.mat('#797663', 0.76)) : a.olive;
+  const paint = enemy
+    ? (a.enemyPaint ?? a.mat('#797663', 0.76))
+    : (a.playerPaint ?? a.olive);
 
   let hullGeo: T.BufferGeometry | undefined;
   if (enemy) {
@@ -484,7 +705,37 @@ export function makeTank(a: TankArt, enemy = false) {
       for (const z of [-1.48, 0, 1.48])
         a.soft(body, paint, [side * 1.59, 1.06, z], [0.22, 0.52, 0.65]);
       a.soft(body, a.wood, [side * 1.45, 1.58, 0.6], [0.16, 0.16, 2.2]);
+      // Twin exhausts, jerrycans and tail lamps dress the plate the camera sees most.
+      const pipe = a.mesh(
+        body,
+        a.cylinder,
+        a.dark,
+        [side * 0.62, 0.98, 2.66],
+        [0.1, 0.5, 0.1],
+      );
+      pipe.rotation.x = Math.PI / 2 - 0.2;
+      a.soft(body, a.dark, [side * 1.08, 1.5, 2.6], [0.32, 0.46, 0.17]);
+      a.block(body, a.dark, [side * 1.08, 1.76, 2.6], [0.1, 0.06, 0.1]);
+      a.block(body, a.pale, [side * 1.24, 1.02, 2.53], [0.1, 0.1, 0.04]);
     }
+    a.soft(body, a.wood, [0, 1.98, 2.25], [1.9, 0.26, 0.45]);
+    a.soft(body, a.dark, [0, 0.86, 2.58], [1.5, 0.14, 0.16]);
+    // Spare bogie wheel and track links on the glacis.
+    const spare = a.mesh(
+      body,
+      a.cylinder,
+      a.rubber ?? a.dark,
+      [0, 1.72, -2.28],
+      [0.36, 0.14, 0.36],
+    );
+    spare.rotation.x = Math.PI / 2 - 0.32;
+    for (let i = 0; i < 6; i++)
+      a.block(
+        body,
+        a.dark,
+        [-0.92 + i * 0.165 + (i > 2 ? 0.86 : 0), 1.5, -2.42],
+        [0.15, 0.3, 0.07],
+      ).rotation.x = -0.32;
     a.mesh(turret, a.cylinder, paint, [0, 0, 0], [1.08, 0.22, 1.08]);
     a.mesh(turret, a.round, paint, [0, 0.35, 0.15], [1.2, 0.65, 1.48]);
     a.soft(turret, paint, [0, 0.34, -0.99], [1.1, 0.72, 0.65]);
@@ -492,6 +743,34 @@ export function makeTank(a: TankArt, enemy = false) {
     a.soft(turret, a.dark, [0.38, 1.02, -0.05], [0.3, 0.1, 0.15]);
     a.mesh(turret, a.cylinder, a.dark, [-0.48, 0.95, 0.5], [0.018, 1.8, 0.018]);
     a.soft(turret, a.wood, [0, 0.35, 1.48], [1.5, 0.6, 0.35]);
+    // Open commander's hatch, pintle-mounted .50 cal and spare track on the cheeks.
+    const hatch = a.mesh(
+      turret,
+      a.cylinder,
+      paint,
+      [0.38, 1.24, 0.52],
+      [0.36, 0.05, 0.36],
+    );
+    hatch.rotation.x = Math.PI / 2 - 0.25;
+    a.mesh(turret, a.cylinder, a.dark, [-0.3, 1.12, -0.2], [0.035, 0.4, 0.035]);
+    a.block(turret, a.dark, [-0.3, 1.36, -0.32], [0.11, 0.13, 0.62]);
+    const fifty = a.mesh(
+      turret,
+      a.cylinder,
+      a.dark,
+      [-0.3, 1.38, -1.02],
+      [0.028, 0.9, 0.028],
+    );
+    fifty.rotation.x = Math.PI / 2;
+    a.block(turret, a.wood, [-0.47, 1.33, -0.22], [0.2, 0.2, 0.3]);
+    for (const side of [-1, 1])
+      for (let i = 0; i < 4; i++)
+        a.block(
+          turret,
+          a.dark,
+          [side * 1.13, 0.3, -0.55 + i * 0.2],
+          [0.07, 0.3, 0.17],
+        );
     a.mesh(barrel, a.round, paint, [0, 0, 0], [0.48, 0.37, 0.5]);
     const tube = a.mesh(
       barrel,
@@ -637,6 +916,28 @@ export function makeTank(a: TankArt, enemy = false) {
       a.mesh(turret, patch, material, [0, 0, 0], [1, 1, 1]);
     }
   }
+  if (!enemy) {
+    // Recognition star on the tail plate, where the chase camera reads it at a glance.
+    const tail = a.mesh(
+      body,
+      a.geo(new T.PlaneGeometry(0.72, 0.72)),
+      material,
+      [0, 1.34, 2.525],
+      [1, 1, 1],
+    );
+    tail.renderOrder = 1;
+    if (a.propMat && a.sphere) {
+      const crew = new ColorBuilder()
+        .add(a.sphere, '#6b6a4c', [0.38, 0.98, 0.15], [0.3, 0.3, 0.2])
+        .add(a.sphere, '#a98d72', [0.38, 1.3, 0.13], [0.13, 0.16, 0.13])
+        .add(a.sphere, '#4f5a3f', [0.38, 1.4, 0.15], [0.17, 0.11, 0.18])
+        .build();
+      const commander = new T.Mesh(a.geo(crew), a.propMat);
+      commander.castShadow = true;
+      commander.name = 'commander';
+      turret.add(commander);
+    }
+  }
   consolidateTank(body, a);
   turret.traverse((o) => {
     if (o instanceof T.Mesh) {
@@ -647,7 +948,11 @@ export function makeTank(a: TankArt, enemy = false) {
   });
   // Keep barrel and turret independent from the static hull.
   root.add(body, turret);
-  const tracks = new T.InstancedMesh(a.rounded, a.dark, 88);
+  const tracks = new T.InstancedMesh(
+    a.rounded,
+    a.cachedMat('#3b3d37', 0.62),
+    88,
+  );
   tracks.castShadow = true;
   tracks.receiveShadow = true;
   tracks.instanceMatrix.setUsage(T.DynamicDrawUsage);
@@ -655,6 +960,284 @@ export function makeTank(a: TankArt, enemy = false) {
   root.add(tracks);
   return { root, turret, barrel, wheelMesh, sprockets, tracks };
 }
+/** Norman parish church: buttressed nave, square tower and a slate spire seen for miles. */
+function buildChurch(
+  a: TankArt,
+  c: Cover,
+  root: T.Group,
+  temp: <G extends T.BufferGeometry>(g: G) => G,
+) {
+  const stone = a.walls[1] ?? a.stone,
+    slate = a.roof;
+  const naveW = 10.4,
+    wallH = 8,
+    z0 = -c.d / 2 + 0.4,
+    z1 = 4.6,
+    naveD = z1 - z0,
+    zc = (z0 + z1) / 2;
+  a.soft(root, stone, [0, wallH / 2, zc], [naveW, wallH, naveD]);
+  a.block(root, a.stone, [0, 0.45, zc], [naveW + 0.3, 0.9, naveD + 0.3]);
+  const profile = new T.Shape();
+  profile.moveTo(-naveW / 2 - 0.4, 0);
+  profile.lineTo(0, 5.4);
+  profile.lineTo(naveW / 2 + 0.4, 0);
+  profile.closePath();
+  const gable = temp(
+    new T.ExtrudeGeometry(profile, {
+      depth: naveD,
+      bevelEnabled: false,
+      steps: 1,
+    }),
+  );
+  a.mesh(root, gable, stone, [0, wallH, z0], [1, 1, 1]);
+  const pitch = Math.atan2(5.4, naveW / 2 + 0.4),
+    slope = Math.hypot(5.4, naveW / 2 + 0.4);
+  for (const side of [-1, 1]) {
+    const roof = a.block(
+      root,
+      slate,
+      [side * (naveW / 4 + 0.2), wallH + 2.82, zc],
+      [slope + 0.5, 0.24, naveD + 0.8],
+    );
+    roof.rotation.z = -side * pitch;
+    for (let i = 0; i < 4; i++) {
+      const z = z0 + 2 + i * ((naveD - 4) / 3);
+      // Stepped buttresses with tall lancet windows between them.
+      a.soft(root, a.stone, [side * (naveW / 2 + 0.45), 2.6, z], [0.9, 5.2, 1]);
+      a.soft(
+        root,
+        a.stone,
+        [side * (naveW / 2 + 0.28), 5.9, z],
+        [0.56, 1.6, 0.9],
+      );
+      if (i < 3) {
+        const wz = z + (naveD - 4) / 6;
+        a.block(
+          root,
+          a.dark,
+          [side * (naveW / 2 + 0.02), 4.3, wz],
+          [0.1, 3.4, 1.05],
+        );
+        const arch = a.mesh(
+          root,
+          a.cylinder,
+          a.dark,
+          [side * (naveW / 2 + 0.02), 6, wz],
+          [0.525, 0.1, 0.525],
+        );
+        arch.rotation.z = Math.PI / 2;
+        a.block(
+          root,
+          a.stone,
+          [side * (naveW / 2 + 0.1), 2.5, wz],
+          [0.3, 0.16, 1.5],
+        );
+      }
+    }
+  }
+  // Tower at the south end faces the advancing column.
+  const tw = 5.8,
+    th = 23,
+    tz = c.d / 2 - tw / 2 - 0.2;
+  a.soft(root, stone, [0, th / 2, tz], [tw, th, tw]);
+  for (const y of [0.5, 8.4, 15.6, 21.2, th])
+    a.block(
+      root,
+      a.stone,
+      [0, y, tz],
+      [tw + 0.36, y === th ? 0.5 : 0.3, tw + 0.36],
+    );
+  for (const sx of [-1, 1])
+    for (const sz of [-1, 1])
+      a.soft(
+        root,
+        a.stone,
+        [sx * (tw / 2 - 0.2), 7, tz + sz * (tw / 2 - 0.2)],
+        [1, 14, 1],
+      );
+  for (let face = 0; face < 4; face++) {
+    const nx = face === 0 ? 1 : face === 1 ? -1 : 0,
+      nz = face === 2 ? 1 : face === 3 ? -1 : 0;
+    const out = tw / 2 + 0.03;
+    // Louvred belfry openings on every face.
+    for (const off of [-0.85, 0.85]) {
+      a.block(
+        root,
+        a.dark,
+        [nx * out + nz * off, 18.4, tz + nz * out + nx * off],
+        [nx ? 0.1 : 1.05, 3.5, nz ? 0.1 : 1.05],
+      );
+      for (let k = 0; k < 5; k++)
+        a.block(
+          root,
+          a.stone,
+          [
+            nx * (out + 0.03) + nz * off,
+            17 + k * 0.7,
+            tz + nz * (out + 0.03) + nx * off,
+          ],
+          [nx ? 0.1 : 1.15, 0.1, nz ? 0.1 : 1.15],
+        );
+    }
+    const dial = a.mesh(
+      root,
+      a.cylinder,
+      a.pale,
+      [nx * (out + 0.04), 12.6, tz + nz * (out + 0.04)],
+      [1.1, 0.08, 1.1],
+    );
+    dial.rotation.set(nz ? Math.PI / 2 : 0, 0, nx ? Math.PI / 2 : 0);
+    const hand = a.block(
+      root,
+      a.dark,
+      [nx * (out + 0.1), 12.9, tz + nz * (out + 0.1)],
+      [nx ? 0.05 : 0.1, 0.8, nz ? 0.05 : 0.1],
+    );
+    hand.rotation.set(nx ? 0.5 : 0, 0, nz ? 0.5 : 0);
+  }
+  // West door under a pointed hood.
+  a.soft(root, a.wood, [0, 1.7, tz + tw / 2 + 0.05], [2, 3.4, 0.12]);
+  a.soft(root, a.stone, [0, 3.6, tz + tw / 2 + 0.12], [2.7, 0.45, 0.3]);
+  for (const sx of [-1, 1])
+    a.soft(
+      root,
+      a.stone,
+      [sx * 1.2, 1.8, tz + tw / 2 + 0.12],
+      [0.35, 3.6, 0.3],
+    );
+  const spire = temp(new T.ConeGeometry(tw * 0.74, 12.5, 4, 1));
+  spire.rotateY(Math.PI / 4);
+  a.mesh(root, spire, slate, [0, th + 6.5, tz], [1, 1, 1]);
+  a.block(root, a.dark, [0, th + 13.6, tz], [0.12, 2.2, 0.12]);
+  a.block(root, a.dark, [0, th + 14, tz], [0.9, 0.12, 0.12]);
+  // Churchyard: leaning headstones along the south wall.
+  for (let i = 0; i < 7; i++) {
+    const stoneMarker = a.soft(
+      root,
+      a.stone,
+      [-c.w / 2 + 0.5 + (i % 2) * 0.2, 0.5, -6 + i * 1.9],
+      [0.16, 1 + (i % 3) * 0.2, 0.6],
+    );
+    stoneMarker.rotation.z = Math.sin(i * 3.1) * 0.14;
+  }
+}
+
+/** Burnt-out vehicles: 0 supply truck, 1 knocked-out Sherman, 2 staff car. */
+function buildWreck(a: TankArt, c: Cover, root: T.Group) {
+  const body = new T.Group();
+  root.add(body);
+  const char = a.charred,
+    rust = a.rust;
+  const wheel = (x: number, y: number, z: number, r: number, lean = 0) => {
+    const w = a.mesh(body, a.cylinder, a.rubber, [x, y, z], [r, 0.26, r]);
+    w.rotation.set(0, lean, Math.PI / 2 + lean * 0.4);
+    return w;
+  };
+  if (c.variant === 1) {
+    a.soft(body, char, [0, 0.72, 0], [2.4, 0.84, 5.4]);
+    a.soft(body, rust, [0, 1.24, 0], [2.72, 0.96, 5]);
+    const glacis = a.soft(body, char, [0, 1.52, -2], [2.65, 0.7, 1.25]);
+    glacis.rotation.x = -0.32;
+    a.soft(body, char, [0, 1.74, 0.8], [2.6, 0.24, 3]);
+    // Turret blown askew, gun drooping into the road.
+    const turret = a.mesh(
+      body,
+      a.round,
+      rust,
+      [0.45, 2.2, 0.5],
+      [1.2, 0.62, 1.45],
+    );
+    turret.rotation.set(0.12, 0.9, 0.2);
+    const gun = a.mesh(
+      body,
+      a.cylinder,
+      char,
+      [1.75, 1.95, -0.55],
+      [0.12, 3.3, 0.12],
+    );
+    gun.rotation.set(Math.PI / 2 - 0.28, 0, -0.95);
+    for (const side of [-1, 1]) {
+      a.soft(
+        body,
+        char,
+        [side * 1.43, 0.6, side > 0 ? 0 : 0.5],
+        [0.52, 1.1, side > 0 ? 5.2 : 3.6],
+      );
+      for (const z of [-1.5, -0.5, 0.5, 1.5]) wheel(side * 1.43, 0.5, z, 0.4);
+    }
+    // A thrown track lies unrolled beside the hull.
+    for (let i = 0; i < 9; i++)
+      a.block(
+        body,
+        char,
+        [-2.05 - Math.sin(i * 0.7) * 0.2, 0.07, -2.6 + i * 0.34],
+        [0.52, 0.1, 0.3],
+      ).rotation.y = i * 0.07;
+    a.soft(body, char, [0.5, 1.95, 1.7], [1.2, 0.3, 1.2]);
+    body.rotation.set(0.02, 0.1, -0.04);
+  } else if (c.variant === 2) {
+    a.soft(body, rust, [0, 0.72, 0], [1.6, 0.6, 3.7]);
+    a.soft(body, char, [0, 0.98, -1.25], [1.5, 0.3, 1.15]);
+    a.block(body, char, [0, 1.1, 0.3], [1.56, 0.5, 1.8]);
+    a.block(body, char, [0, 1.42, -0.62], [1.5, 0.5, 0.05]).rotation.x = 0.9;
+    wheel(-0.86, 0.36, -1.2, 0.36);
+    wheel(0.86, 0.36, -1.2, 0.36);
+    wheel(-0.86, 0.36, 1.25, 0.36);
+    const loose = wheel(1.7, 0.14, 1.9, 0.36);
+    loose.rotation.set(0, 0, 0);
+    a.mesh(
+      body,
+      a.cylinder,
+      a.rubber,
+      [0, 1.12, -1.95],
+      [0.34, 0.2, 0.34],
+    ).rotation.x = Math.PI / 2 - 0.3;
+    body.rotation.set(0, -0.35, 0.09);
+  } else {
+    // Chassis rails, gutted cab and the charred ribs of a canvas tilt.
+    a.block(body, char, [0, 0.82, 0], [1.9, 0.26, 6]);
+    a.soft(body, rust, [0, 1.55, -2.05], [2.1, 1.35, 1.5]);
+    a.soft(body, char, [0, 1.25, -3], [1.7, 0.8, 0.9]);
+    a.block(body, a.dark, [0, 1.85, -2.78], [1.7, 0.55, 0.06]);
+    a.block(body, rust, [0, 1.02, 0.85], [2.3, 0.14, 3.9]);
+    for (const side of [-1, 1]) {
+      a.block(body, char, [side * 1.14, 1.4, 0.85], [0.07, 0.7, 3.9]);
+      wheel(side * 1.02, 0.46, -2.3, 0.46, side * 0.12);
+      if (side > 0) wheel(side * 1.02, 0.46, 1.7, 0.46);
+    }
+    for (let i = 0; i < 5; i++) {
+      // Bare hoops of the burnt canvas tilt, one buckled by the heat.
+      const z = -0.75 + i * 0.82,
+        lean = i === 3 ? 0.22 : 0;
+      for (const side of [-1, 1])
+        a.block(
+          body,
+          char,
+          [side * 1.1, 2.2, z],
+          [0.06, 1.2, 0.06],
+        ).rotation.z = lean;
+      a.block(body, char, [0, 2.8 - lean, z], [2.26, 0.06, 0.06]).rotation.z =
+        lean * 0.6;
+    }
+    a.soft(body, char, [-0.5, 1.25, 1.2], [0.9, 0.4, 1.3]).rotation.y = 0.4;
+    body.rotation.set(0, c.id % 2 ? 0.12 : -0.1, -0.11);
+  }
+  // Scorched ground and scattered plate around the hulk.
+  for (let i = 0; i < 7; i++) {
+    const scrap = a.block(
+      root,
+      i % 2 ? char : rust,
+      [
+        Math.sin(i * 2.4) * (c.w * 0.5 + 1.1),
+        0.06,
+        Math.cos(i * 1.7) * (c.d * 0.5 + 0.6),
+      ],
+      [0.5 + (i % 3) * 0.3, 0.07, 0.4 + (i % 2) * 0.4],
+    );
+    scrap.rotation.y = i * 1.9;
+  }
+}
+
 export function makeCover(a: TankArt, c: Cover) {
   const root = new T.Group(),
     intact = new T.Group(),
@@ -672,9 +1255,21 @@ export function makeCover(a: TankArt, c: Cover) {
   root.add(intact, ruin);
   ruin.visible = false;
   if (c.kind === 'house') {
-    const wall = c.id % 3 === 0 ? (a.altStone ?? a.stone) : a.stone;
+    // Each house draws its own render, roof and joinery from the village palette.
+    const wall = a.walls?.length
+      ? a.walls[(c.id * 5 + 1) % a.walls.length]
+      : c.id % 3 === 0
+        ? (a.altStone ?? a.stone)
+        : a.stone;
     const roofMat =
-      c.id % 2 === 1 && a.terracottaRoof ? a.terracottaRoof : a.roof;
+      [a.roof, a.terracottaRoof, a.roof, a.mossRoof, a.terracottaRoof][
+        c.id % 5
+      ] ?? a.roof;
+    const joinery = a.shutters?.length
+      ? a.shutters[(c.id * 3) % a.shutters.length]
+      : a.wood;
+    const street = c.x > 0 ? -1 : 1;
+    const shop = [2, 3, 6, 9].indexOf(c.id);
     // Separate wall shells allow individual masonry panels to lose support.
     for (const side of [-1, 1]) {
       a.soft(
@@ -719,25 +1314,192 @@ export function makeCover(a: TankArt, c: Cover) {
       roof.rotation.z = -side * Math.atan2(3.3, c.w / 2 + 0.5);
     }
     a.soft(intact, a.stone, [c.w * 0.27, c.h + 2.5, 0], [1, 3, 1.1]);
+    a.block(intact, roofMat, [c.w * 0.27, c.h + 4.15, 0], [0.5, 0.5, 0.5]);
+    if (c.id % 2 === 0) {
+      a.soft(
+        intact,
+        a.stone,
+        [-c.w * 0.2, c.h + 2.9, c.d * 0.3],
+        [0.9, 2.4, 1],
+      );
+      a.block(
+        intact,
+        roofMat,
+        [-c.w * 0.2, c.h + 4.25, c.d * 0.3],
+        [0.45, 0.45, 0.45],
+      );
+    }
+    // Dressed-stone plinth and corner quoins frame the rendered walls.
+    for (const side of [-1, 1]) {
+      a.block(
+        intact,
+        a.stone,
+        [side * (c.w / 2 + 0.05), 0.4, 0],
+        [0.12, 0.8, c.d + 0.1],
+      );
+      a.block(
+        intact,
+        a.stone,
+        [0, 0.4, side * (c.d / 2 + 0.05)],
+        [c.w + 0.1, 0.8, 0.12],
+      );
+      for (const end of [-1, 1])
+        for (let y = 1.05, k = 0; y < c.h - 0.5; y += 0.62, k++) {
+          const sx = k % 2 ? 0.4 : 0.72,
+            sz = k % 2 ? 0.72 : 0.4;
+          a.block(
+            intact,
+            a.stone,
+            [
+              side * (c.w / 2 + 0.05 - sx / 2),
+              y,
+              end * (c.d / 2 + 0.05 - sz / 2),
+            ],
+            [sx, 0.5, sz],
+          );
+        }
+    }
+    if (c.id % 3 !== 0)
+      for (const z of [-c.d * 0.22, c.d * 0.22]) {
+        // Dormers break the long roof slope on the street side.
+        const dx = street * (c.w / 4 + 0.25);
+        a.soft(intact, wall, [dx, c.h + 1.75, z], [1.5, 1.4, 1.35]);
+        a.block(
+          intact,
+          a.dark,
+          [dx + street * 0.76, c.h + 1.8, z],
+          [0.06, 0.8, 0.78],
+        );
+        const cap = a.block(
+          intact,
+          roofMat,
+          [dx + street * 0.1, c.h + 2.52, z],
+          [1.9, 0.14, 1.7],
+        );
+        cap.rotation.z = -street * 0.16;
+      }
+    if (shop >= 0) {
+      // Ground-floor shopfront: display window, painted fascia and a canvas awning.
+      const span = c.d * 0.4,
+        zc = -c.d * 0.16;
+      a.block(
+        intact,
+        a.dark,
+        [street * (c.w / 2 + 0.02), 1.55, zc],
+        [0.08, 2.1, span],
+      );
+      for (const dz of [-span / 2, 0, span / 2])
+        a.block(
+          intact,
+          joinery,
+          [street * (c.w / 2 + 0.07), 1.55, zc + dz],
+          [0.1, 2.2, 0.14],
+        );
+      a.block(
+        intact,
+        joinery,
+        [street * (c.w / 2 + 0.07), 0.42, zc],
+        [0.12, 0.34, span + 0.14],
+      );
+      if (a.signs) {
+        const board = temp(new T.PlaneGeometry(1, 1));
+        const uv = board.getAttribute('uv');
+        for (let i = 0; i < uv.count; i++)
+          uv.setY(i, 1 - (shop + 1 - uv.getY(i)) / SHOP_NAMES.length);
+        const sign = a.mesh(
+          intact,
+          board,
+          a.signs,
+          [street * (c.w / 2 + 0.16), 3.08, zc],
+          [span + 0.4, 0.78, 1],
+        );
+        sign.rotation.y = (street * Math.PI) / 2;
+        a.block(
+          intact,
+          joinery,
+          [street * (c.w / 2 + 0.08), 3.08, zc],
+          [0.12, 0.9, span + 0.55],
+        );
+      }
+      if (a.awning) {
+        const shade = a.block(
+          intact,
+          a.awning,
+          [street * (c.w / 2 + 0.85), 2.58, zc],
+          [1.7, 0.07, span + 0.2],
+        );
+        shade.rotation.z = -street * 0.28;
+      }
+    }
+    if (c.id % 4 === 1 && a.leaf && a.round)
+      for (let i = 0; i < 26; i++) {
+        // Ivy has climbed one gable end, thick at the footing and thinning upward.
+        const end = c.id % 8 === 1 ? 1 : -1;
+        const rise = ((i * 0.618) % 1) ** 1.3;
+        a.mesh(
+          intact,
+          a.blob ?? a.round,
+          a.leaf,
+          [
+            (-0.14 +
+              (((i * 0.381 + c.id * 0.17) % 1) - 0.5) * (0.5 - rise * 0.34)) *
+              c.w,
+            0.5 + rise * (c.h - 1.2),
+            end * (c.d / 2 + 0.08),
+          ],
+          [0.8 + (i % 3) * 0.3, 0.7 + (i % 2) * 0.35, 0.22],
+        );
+      }
+    if (c.id % 5 === 0) {
+      // An old shell strike: a blackened breach under the eaves and spill at the footing.
+      a.soft(
+        intact,
+        a.dark,
+        [street * (c.w / 2 + 0.03), c.h - 2.9, c.d * 0.16],
+        [0.1, 2.3, 2.9],
+      );
+      if (a.charred)
+        a.soft(
+          intact,
+          a.charred,
+          [street * (c.w / 2 + 0.05), c.h - 1.2, c.d * 0.16],
+          [0.06, 1.6, 3.6],
+        );
+      for (let i = 0; i < 9; i++) {
+        const lump = a.soft(
+          intact,
+          i % 3 ? wall : a.stone,
+          [
+            street * (c.w / 2 + 0.6 + (i % 3) * 0.5),
+            0.2 + (i % 2) * 0.14,
+            c.d * 0.16 + Math.sin(i * 2.1) * 1.8,
+          ],
+          [0.6 + (i % 3) * 0.25, 0.4, 0.7],
+        );
+        lump.rotation.y = i * 1.3;
+      }
+    }
+    // Flat boxes for joinery: thirteen houses of bevelled shutters cost more than the tank.
     for (const side of [-1, 1]) {
       for (const z of [-c.d * 0.32, 0, c.d * 0.32])
         for (const y of [2.3, c.h - 2]) {
-          a.soft(
+          if (shop >= 0 && side === street && y < 3 && z <= 0) continue;
+          a.block(
             intact,
             a.dark,
             [side * (c.w / 2 + 0.015), y, z],
             [0.07, 1.65, 1.35],
           );
-          a.soft(
+          a.block(
             intact,
             a.stone,
             [side * (c.w / 2 + 0.13), y - 0.89, z],
             [0.45, 0.18, 1.75],
           );
           for (const dz of [-0.85, 0.85]) {
-            const shutter = a.soft(
+            const shutter = a.block(
               intact,
-              a.wood,
+              joinery,
               [side * (c.w / 2 + 0.18), y, z + dz],
               [0.12, 1.8, 0.39],
             );
@@ -750,11 +1512,17 @@ export function makeCover(a: TankArt, c: Cover) {
             [0.1, 0.07, 1.4],
           );
         }
-      a.soft(
+      a.block(
         intact,
-        a.wood,
+        joinery,
         [side * (c.w / 2 + 0.04), 1.35, c.d * 0.25],
         [0.13, 2.7, 1.3],
+      );
+      a.block(
+        intact,
+        a.stone,
+        [side * (c.w / 2 + 0.3), 0.1, c.d * 0.25],
+        [0.6, 0.2, 1.7],
       );
       a.block(
         intact,
@@ -781,7 +1549,7 @@ export function makeCover(a: TankArt, c: Cover) {
           for (const dx of [-0.8, 0.8])
             a.soft(
               intact,
-              a.wood,
+              joinery,
               [x + dx, y, side * (c.d / 2 + 0.09)],
               [0.35, 1.8, 0.13],
             );
@@ -862,6 +1630,10 @@ export function makeCover(a: TankArt, c: Cover) {
       );
       beam.rotation.z = i * 0.22;
     }
+  } else if (c.kind === 'church') {
+    buildChurch(a, c, intact, temp);
+  } else if (c.kind === 'wreck') {
+    buildWreck(a, c, intact);
   } else if (c.kind === 'hedge') {
     // Normandy bocage: earthen bank beneath irregular shrub clusters and overhanging leafy cards.
     a.soft(intact, a.dirt, [0, 0.45, 0], [c.w * 0.85, 0.9, c.d]);
@@ -876,39 +1648,44 @@ export function makeCover(a: TankArt, c: Cover) {
     }
     bushGeo.computeVertexNormals();
     temp(bushGeo);
-    const shrubs = 14;
+    // Hedges run north-south or east-west; lay the planting along the long axis.
+    const alongX = c.w > c.d;
+    const length = alongX ? c.w : c.d,
+      width = alongX ? c.d : c.w;
+    const place = (across: number, y: number, along: number) =>
+      alongX ? [along, y, across] : [across, y, along];
+    const shrubs = Math.max(8, Math.round(length / 2.4));
     for (let i = 0; i < shrubs; i++) {
       const t = (i + 0.5) / shrubs - 0.5;
+      const girth = width * (0.28 + (i % 3) * 0.08),
+        run = (length / shrubs) * (1.25 + (i % 2) * 0.45);
       const lobe = a.mesh(
         intact,
         bushGeo,
         a.leaf,
-        [
-          Math.sin(i * 3.7 + c.id) * c.w * 0.24,
-          1.15 + (i % 3) * 0.36,
-          t * c.d * 0.92,
-        ],
-        [
-          c.w * (0.28 + (i % 3) * 0.08),
-          0.85 + (i % 4) * 0.25,
-          (c.d / shrubs) * (1.25 + (i % 2) * 0.45),
-        ],
+        place(
+          Math.sin(i * 3.7 + c.id) * width * 0.24,
+          1.15 + (i % 3) * 0.36 + (i % 5 === 0 ? 0.5 : 0),
+          t * length * 0.92,
+        ),
+        [alongX ? run : girth, 0.85 + (i % 4) * 0.25, alongX ? girth : run],
       );
       lobe.rotation.set(Math.sin(i) * 0.2, i * 1.1, Math.cos(i) * 0.2);
     }
     if (a.foliage) {
-      for (let i = 0; i < 24; i++) {
-        const t = (i + 0.5) / 24 - 0.5;
+      const cards = Math.round(shrubs * 1.7);
+      for (let i = 0; i < cards; i++) {
+        const t = (i + 0.5) / cards - 0.5;
         const side = i % 2 ? 1 : -1;
         const card = a.mesh(
           intact,
           a.foliage,
           a.leaves,
-          [
-            side * c.w * (0.22 + (i % 3) * 0.12),
+          place(
+            side * width * (0.22 + (i % 3) * 0.12),
             1.2 + (i % 4) * 0.35,
-            t * c.d * 0.94,
-          ],
+            t * length * 0.94,
+          ),
           [1.6 + (i % 3) * 0.4, 1.6 + (i % 3) * 0.4, 1],
         );
         card.rotation.set(0.35 + (i % 3) * 0.3, i * 2.1, side * 0.4);
@@ -986,69 +1763,141 @@ export function makeCover(a: TankArt, c: Cover) {
   temps.forEach((g) => g.dispose());
   return { root, intact, ruin, collapseParts, fractured };
 }
-export function makeEnemy(a: TankArt, kind: EnemyKind) {
+/** Field-grey infantryman, optionally kneeling behind a gun shield. */
+function enemySoldier(
+  a: TankArt,
+  soldier: T.Group,
+  x = 0,
+  z = 0,
+  crouch = false,
+) {
+  const uniform = a.cachedMat('#5c6255', 0.96);
+  const drop = crouch ? 0.42 : 0;
+  a.mesh(soldier, a.round, uniform, [x, 0.9 - drop, z], [0.34, 0.52, 0.22]);
+  a.mesh(
+    soldier,
+    a.round,
+    a.cachedMat('#a58b70', 0.94),
+    [x, 1.56 - drop, z - 0.03],
+    [0.17, 0.23, 0.17],
+  );
+  a.mesh(soldier, a.round, a.olive, [x, 1.72 - drop, z], [0.24, 0.13, 0.24]);
+  for (const side of [-1, 1]) {
+    const arm = a.mesh(
+      soldier,
+      a.cylinder,
+      uniform,
+      [x + side * 0.31, 1.15 - drop, z - 0.23],
+      [0.11, 0.64, 0.11],
+    );
+    arm.rotation.x = -0.8;
+    arm.rotation.z = side * 0.28;
+    const leg = a.mesh(
+      soldier,
+      a.cylinder,
+      uniform,
+      [x + side * 0.2, crouch ? 0.22 : 0.34, z + (crouch ? 0.2 : 0.03)],
+      [0.14, crouch ? 0.5 : 0.62, 0.14],
+    );
+    leg.rotation.x = crouch ? 1.1 : side * 0.17;
+    a.soft(
+      soldier,
+      a.dark,
+      [x + side * 0.2, 0.05, z - 0.08],
+      [0.22, 0.15, 0.39],
+    );
+  }
+}
+export function makeEnemy(a: TankArt, kind: EnemyKind, raised = false) {
   const root = new T.Group(),
     soldier = new T.Group(),
-    weapon = new T.Group();
+    weapon = new T.Group(),
+    perch = new T.Group();
   root.add(soldier, weapon);
   if (kind === 'gun') {
-    a.soft(weapon, a.olive, [0, 0.8, 0], [2.7, 1.4, 0.15]);
+    // PaK behind a splayed shield, split trails dug in, two crew kneeling at the breech.
+    const shield = a.soft(weapon, a.enemyPaint, [0, 0.95, 0], [2.7, 1.3, 0.12]);
+    shield.rotation.x = -0.18;
+    a.soft(weapon, a.enemyPaint, [0, 1.62, 0.1], [1.5, 0.35, 0.1]).rotation.x =
+      -0.5;
     const barrel = a.mesh(
       weapon,
       a.cylinder,
       a.dark,
-      [0, 1.25, -1.6],
-      [0.12, 3.5, 0.12],
+      [0, 1.25, -1.7],
+      [0.11, 3.7, 0.11],
     );
     barrel.rotation.x = Math.PI / 2;
+    const brake = a.mesh(
+      weapon,
+      a.cylinder,
+      a.dark,
+      [0, 1.25, -3.5],
+      [0.17, 0.4, 0.17],
+    );
+    brake.rotation.x = Math.PI / 2;
+    a.block(weapon, a.dark, [0, 1.2, 0.5], [0.4, 0.4, 1.1]);
     for (const x of [-1, 1]) {
       const wheel = a.mesh(
         weapon,
         a.cylinder,
         a.rubber,
-        [x, 0.48, 0.3],
-        [0.46, 0.2, 0.46],
+        [x * 1.05, 0.48, 0.3],
+        [0.48, 0.2, 0.48],
       );
       wheel.rotation.z = Math.PI / 2;
-      a.soft(weapon, a.olive, [x * 0.5, 0.17, 1.2], [0.18, 0.22, 2.7]);
+      const trail = a.soft(
+        weapon,
+        a.enemyPaint,
+        [x * 0.75, 0.2, 1.7],
+        [0.16, 0.2, 2.9],
+      );
+      trail.rotation.y = -x * 0.3;
     }
+    for (let i = 0; i < 3; i++)
+      a.soft(
+        weapon,
+        a.wood,
+        [1.9, 0.18 + i * 0.01, 0.9 + i * 0.5],
+        [0.7, 0.34, 0.42],
+      );
+    enemySoldier(a, soldier, -0.75, 1.05, true);
+    enemySoldier(a, soldier, 0.8, 1.3, true);
   } else if (kind === 'demolition') {
+    // Charges stacked under a tarpaulin, plunger on its table, and a pennant on a mast.
     for (const x of [-1, 1])
       a.soft(weapon, a.wood, [x, 0.45, 0], [1.5, 0.9, 1.5]);
-    a.soft(weapon, a.dark, [0, 1.05, 0], [0.7, 0.7, 0.6]);
-    a.mesh(weapon, a.cylinder, a.steel, [0, 1.68, 0], [0.04, 0.7, 0.04]);
-    a.soft(weapon, a.wood, [0, 2.01, 0], [0.65, 0.1, 0.1]);
-  } else {
-    const uniform = a.cachedMat('#5c6255', 0.96);
-    a.mesh(soldier, a.round, uniform, [0, 0.9, 0], [0.34, 0.52, 0.22]);
-    a.mesh(
-      soldier,
-      a.round,
-      a.cachedMat('#a58b70', 0.94),
-      [0, 1.56, -0.03],
-      [0.17, 0.23, 0.17],
-    );
-    a.mesh(soldier, a.round, a.olive, [0, 1.72, 0], [0.24, 0.13, 0.24]);
-    for (const side of [-1, 1]) {
-      const arm = a.mesh(
-        soldier,
+    a.soft(weapon, a.wood, [0, 1.25, 0.2], [1.4, 0.7, 1.2]);
+    a.soft(weapon, a.dark, [0, 1.75, 0.2], [0.7, 0.34, 0.6]);
+    a.mesh(weapon, a.cylinder, a.steel, [0, 2.2, 0.2], [0.04, 0.6, 0.04]);
+    a.soft(weapon, a.wood, [0, 2.5, 0.2], [0.65, 0.1, 0.1]);
+    for (let i = 0; i < 5; i++)
+      a.mesh(
+        weapon,
         a.cylinder,
-        uniform,
-        [side * 0.31, 1.15, -0.23],
-        [0.11, 0.64, 0.11],
-      );
-      arm.rotation.x = -0.8;
-      arm.rotation.z = side * 0.28;
-      const leg = a.mesh(
-        soldier,
-        a.cylinder,
-        uniform,
-        [side * 0.2, 0.34, 0.03],
-        [0.14, 0.62, 0.14],
-      );
-      leg.rotation.x = side * 0.17;
-      a.soft(soldier, a.dark, [side * 0.2, 0.05, -0.08], [0.22, 0.15, 0.39]);
+        a.red,
+        [-1.2 + i * 0.6, 0.98, -0.5],
+        [0.11, 0.5, 0.11],
+      ).rotation.z = Math.PI / 2;
+    a.mesh(weapon, a.cylinder, a.dark, [1.75, 3.2, 0.9], [0.05, 6.4, 0.05]);
+    a.block(weapon, a.red, [2.25, 6, 0.9], [1, 0.6, 0.03]);
+    a.block(weapon, a.pale, [2.25, 6, 0.9], [0.36, 0.62, 0.035]);
+    for (let i = 0; i < 9; i++) {
+      const angle = -0.9 + i * 0.22;
+      a.mesh(
+        weapon,
+        a.round,
+        a.cachedMat('#978963', 1),
+        [
+          Math.sin(angle) * 2.5,
+          0.2 + (i % 2) * 0.32,
+          -Math.cos(angle) * 2.5 + 0.6,
+        ],
+        [0.36, 0.18, 0.26],
+      ).rotation.y = -angle;
     }
+  } else {
+    enemySoldier(a, soldier);
     const tube = a.mesh(
       weapon,
       a.cylinder,
@@ -1057,11 +1906,37 @@ export function makeEnemy(a: TankArt, kind: EnemyKind) {
       [0.065, 1.3, 0.065],
     );
     tube.rotation.x = Math.PI / 2;
+    const head = a.mesh(
+      weapon,
+      a.cylinder,
+      a.dark,
+      [0, 0, -1.12],
+      [0.11, 0.3, 0.11],
+    );
+    head.rotation.x = Math.PI / 2;
     weapon.position.set(0.22, 1.32, -0.03);
+    if (raised) {
+      // Scaffold hide: a plank deck on poles with sandbags along the lip.
+      a.soft(perch, a.wood, [0, -0.08, 0], [1.9, 0.14, 1.7]);
+      for (const x of [-0.85, 0.85])
+        for (const z of [-0.75, 0.75])
+          a.mesh(perch, a.cylinder, a.wood, [x, -1.2, z], [0.07, 2.4, 0.07]);
+      a.soft(perch, a.wood, [0, -1, 0.78], [1.9, 0.1, 0.08]).rotation.z = 0.5;
+      for (let i = 0; i < 4; i++)
+        for (const z of [-0.78, 0.78])
+          a.mesh(
+            perch,
+            a.round,
+            a.cachedMat('#978963', 1),
+            [-0.66 + i * 0.44, 0.14, z],
+            [0.26, 0.15, 0.2],
+          );
+      consolidateTank(perch, a);
+    }
   }
   consolidateTank(soldier, a);
   consolidateTank(weapon, a);
-  return { root, soldier, weapon };
+  return { root, soldier, weapon, perch };
 }
 
 /** Articulated US GI supporter distinct from German anti-tank squads. */
