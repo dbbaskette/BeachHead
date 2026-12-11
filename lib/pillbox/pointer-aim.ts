@@ -63,6 +63,10 @@ export class PointerAim {
     return best;
   }
 
+  get isRelative() {
+    return this.relative;
+  }
+
   screen(rect: { left: number; top: number }): Point | null {
     return this.pointer
       ? { x: this.pointer.x - rect.left, y: this.pointer.y - rect.top }

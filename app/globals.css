@@ -2382,8 +2382,11 @@ kbd {
   font: 9px monospace;
   pointer-events: none;
 }
+.air-touch {
+  --flight-header-height: calc(54px + env(safe-area-inset-top, 0px));
+}
 .air-touch .air-header {
-  height: 54px;
+  height: var(--flight-header-height);
   padding: env(safe-area-inset-top, 0px)
     max(10px, env(safe-area-inset-right, 0px)) 0
     max(10px, env(safe-area-inset-left, 0px));
@@ -2398,7 +2401,7 @@ kbd {
   display: none;
 }
 .air-touch .air-objective {
-  top: 56px;
+  top: calc(var(--flight-header-height) + 2px);
   font-size: 10px;
   max-width: 90%;
   overflow: hidden;
@@ -2429,7 +2432,8 @@ kbd {
   pointer-events: none;
 }
 .air-touch .air-briefing {
-  inset: 65px 4% 10px;
+  inset: calc(var(--flight-header-height) + 11px) 4%
+    max(10px, env(safe-area-inset-bottom));
   padding: 20px;
   gap: 22px;
 }
@@ -2584,6 +2588,10 @@ kbd {
   height: 44px !important;
   padding: 8px !important;
 }
+.pillbox-game.touch-layout .pillbox-crosshair svg {
+  width: 24px;
+  height: 24px;
+}
 .touch-layout .motion-control {
   display: inline-flex !important;
 }
@@ -2663,6 +2671,7 @@ kbd {
   color: #dae2d9;
 }
 .touch-fire {
+  grid-column: 3;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -2685,6 +2694,10 @@ kbd {
 .touch-fire small {
   font-size: 10px;
   color: #e1d5bb;
+}
+.touch-fire:disabled {
+  opacity: 0.65;
+  cursor: default;
 }
 .touch-fire.hot {
   background: #673729c9;
@@ -2914,7 +2927,7 @@ kbd {
     font-size: 25px;
   }
   .touch-layout {
-    --station-top: calc(44px + env(safe-area-inset-top, 0px));
+    --station-top: calc(46px + env(safe-area-inset-top, 0px));
   }
   .touch-controls {
     grid-template-columns: 76px minmax(0, 1fr) 76px;
@@ -3094,7 +3107,16 @@ kbd {
     font-size: 12px;
   }
   .pillbox-game.touch-layout .touch-readouts {
-    max-width: 190px;
+    position: fixed;
+    top: calc(env(safe-area-inset-top, 0px) + 4px);
+    left: calc(max(12px, env(safe-area-inset-left, 0px)) + 36px);
+    width: min(29vw, 190px);
+    display: grid;
+    grid-template-columns: auto 1fr;
+    align-items: center;
+    gap: 1px 8px;
+    padding: 0;
+    background: transparent;
   }
 }
 
@@ -3333,8 +3355,8 @@ kbd {
   .bunker-header nav {
     gap: 3px;
   }
-  .bunker-header button {
-    min-width: 40px;
+  .bunker-touch .bunker-header small {
+    display: none;
   }
 }
 .bunker-crosshair {
@@ -3575,8 +3597,8 @@ kbd {
   font-size: 9px;
 }
 .bunker-touch .bunker-header {
-  padding: 10px max(12px, env(safe-area-inset-right)) 0
-    max(12px, env(safe-area-inset-left));
+  padding: max(10px, env(safe-area-inset-top))
+    max(12px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left));
 }
 .bunker-touch .bunker-header > div > span {
   font-size: 14px;
@@ -3586,7 +3608,7 @@ kbd {
   letter-spacing: 0.5px;
 }
 .bunker-touch .bunker-objective {
-  top: 72px;
+  top: calc(max(10px, env(safe-area-inset-top)) + 62px);
   font-size: 11px;
   width: 80%;
 }
@@ -3632,12 +3654,12 @@ kbd {
     display: none;
   }
   .bunker-touch .bunker-objective {
-    top: 56px;
+    top: calc(max(10px, env(safe-area-inset-top)) + 46px);
   }
   .bunker-touch .bunker-hud {
     left: 132px;
     right: 132px;
-    bottom: 16px;
+    bottom: max(16px, env(safe-area-inset-bottom));
   }
   .bunker-touch .bunker-hud strong {
     font-size: 23px;
@@ -3646,7 +3668,7 @@ kbd {
     padding: 6px 10px;
   }
   .bunker-touch-controls {
-    bottom: 12px;
+    bottom: max(12px, env(safe-area-inset-bottom));
   }
   .bunker-move,
   .bunker-fire {
@@ -4095,8 +4117,19 @@ kbd {
     margin-bottom: 2px;
   }
   .flak-touch .flak-status {
-    bottom: 119px;
-    gap: 24px;
+    bottom: max(16px, env(safe-area-inset-bottom));
+    width: min(150px, calc(100% - 224px));
+    flex-direction: column;
+    gap: 6px;
+    text-align: center;
+  }
+  .flak-touch .flak-status > div {
+    align-items: center;
+    gap: 2px;
+  }
+  .flak-touch .flak-status span,
+  .flak-touch .flak-status meter {
+    display: none;
   }
   .flak-touch .flak-header {
     padding-left: 12px;
@@ -4106,7 +4139,6 @@ kbd {
     gap: 3px;
   }
   .flak-header button {
-    min-width: 40px;
     padding: 8px;
   }
   .flak-status strong {
@@ -4188,7 +4220,7 @@ kbd {
   margin-left: 5px;
 }
 .bunker-touch .bunker-actions {
-  left: 24px;
+  left: max(24px, env(safe-area-inset-left));
   bottom: 132px;
 }
 .bunker-touch .bunker-actions button {
@@ -4200,7 +4232,6 @@ kbd {
 }
 @media (orientation: landscape) and (max-height: 500px) {
   .bunker-touch .bunker-actions {
-    left: 24px;
     bottom: 120px;
   }
   .bunker-touch .bunker-actions button {

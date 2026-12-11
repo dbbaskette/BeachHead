@@ -2,6 +2,9 @@ export type TouchAxis = { x: number; y: number };
 export const TOUCH_LAYOUT_QUERY =
   '(pointer: coarse), (max-width: 600px), (max-width: 900px) and (max-height: 500px)';
 
+export const BEACH_PHONE_QUERY =
+  '(max-width: 600px), (pointer: coarse) and (max-height: 600px), (max-width: 900px) and (max-height: 500px)';
+
 /** A quiet center and progressive response allow small corrections with a thumb. */
 export function thumbAxis(dx: number, dy: number, radius = 42): TouchAxis {
   const distance = Math.hypot(dx, dy);

@@ -1,4 +1,9 @@
-import { mobilePixelRatio, TOUCH_LAYOUT_QUERY } from '../touch-input';
+import { BeachPhoneSight } from './phone-sight';
+import {
+  BEACH_PHONE_QUERY,
+  mobilePixelRatio,
+  TOUCH_LAYOUT_QUERY,
+} from '../touch-input';
 import { LandingCraftRenderer } from './landing-craft';
 import { CoastalAtmosphere } from '../naval/atmosphere';
 import {
@@ -242,6 +247,8 @@ export class PillboxScene {
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
   private camera = new THREE.PerspectiveCamera(55, 1, 0.25, 2800);
+  private phoneSight: BeachPhoneSight | null = null;
+  private phoneZoom = false;
   private raycaster = new THREE.Raycaster();
   private aimPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -1);
   private width = 1;
@@ -1071,33 +1078,54 @@ export class PillboxScene {
   private resize() {
     this.width = Math.max(1, this.host.clientWidth);
     this.height = Math.max(1, this.host.clientHeight);
-    this.camera.aspect = this.width / this.height;
-    this.camera.fov =
-      this.camera.aspect < 0.8
-        ? Math.min(
-            120,
-            THREE.MathUtils.radToDeg(
-              2 *
-                Math.atan(
-                  Math.tan(THREE.MathUtils.degToRad(35)) / this.camera.aspect,
-                ),
-            ),
-          )
-        : THREE.MathUtils.clamp(55 / Math.sqrt(this.camera.aspect), 48, 75);
-    this.camera.updateProjectionMatrix();
+    if (window.matchMedia(BEACH_PHONE_QUERY).matches) {
+      this.phoneSight ??= new BeachPhoneSight();
+      this.phoneSight.resize(this.width, this.height);
+      this.phoneSight.configure(this.camera, this.phoneZoom);
+    } else {
+      this.phoneSight = null;
+      this.camera.zoom = 1;
+      this.camera.aspect = this.width / this.height;
+      this.camera.fov =
+        this.camera.aspect < 0.8
+          ? Math.min(
+              120,
+              THREE.MathUtils.radToDeg(
+                2 *
+                  Math.atan(
+                    Math.tan(THREE.MathUtils.degToRad(35)) / this.camera.aspect,
+                  ),
+              ),
+            )
+          : THREE.MathUtils.clamp(55 / Math.sqrt(this.camera.aspect), 48, 75);
+      this.camera.updateProjectionMatrix();
+    }
     this.renderer.setSize(this.width, this.height, false);
     this.post?.setSize(this.width, this.height);
     this.updateRect();
     this.onResize?.();
   }
 
-  aim(clientX: number, clientY: number): { x: number; z: number } | null {
+  get usesPhoneSight() {
+    return this.phoneSight !== null;
+  }
+
+  setPhoneZoom(zoom: boolean) {
+    this.phoneZoom = zoom;
+    this.phoneSight?.configure(this.camera, zoom);
+  }
+
+  aim(
+    clientX: number,
+    clientY: number,
+    camera = this.camera,
+  ): { x: number; z: number } | null {
     const rect = this.getRect();
     this.aimNdc.set(
       ((clientX - rect.left) / rect.width) * 2 - 1,
       -((clientY - rect.top) / rect.height) * 2 + 1,
     );
-    this.raycaster.setFromCamera(this.aimNdc, this.camera);
+    this.raycaster.setFromCamera(this.aimNdc, camera);
     const craft = this.landingCraft.pick(this.raycaster);
     if (craft) return craft;
     const vehicle = this.vehicles.pick(this.raycaster);
@@ -1115,10 +1143,12 @@ export class PillboxScene {
     return { x: this.aimWorld.x, z: this.aimWorld.z };
   }
 
-  project(x: number, z: number): PillboxScreenPoint {
+  project(x: number, z: number, forSwipe = false): PillboxScreenPoint {
     const p = this.projectVec
       .set(x, beachHeight(x, z) + 1, z)
-      .project(this.camera);
+      .project(
+        forSwipe && this.phoneSight ? this.phoneSight.reference : this.camera,
+      );
     return {
       x: (p.x * 0.5 + 0.5) * this.width,
       y: (-p.y * 0.5 + 0.5) * this.height,
@@ -1128,7 +1158,7 @@ export class PillboxScene {
   }
 
   aimTouch(clientX: number, clientY: number) {
-    const point = this.aim(clientX, clientY);
+    const point = this.aim(clientX, clientY, this.phoneSight?.reference);
     return point &&
       point.x >= AIM_BOUNDS.minX &&
       point.x <= AIM_BOUNDS.maxX &&
@@ -1355,7 +1385,13 @@ export class PillboxScene {
     this.grenadeBlast.clear();
   }
 
-  render(battle: PillboxBattle, dt: number, reducedMotion: boolean) {
+  render(
+    battle: PillboxBattle,
+    dt: number,
+    reducedMotion: boolean,
+    cursor: { x: number; y: number } | null = null,
+    relative = false,
+  ) {
     if (battle.time < this.lastBattleTime) {
       this.clearEffects();
       this.visualTime = battle.time;
@@ -1385,23 +1421,35 @@ export class PillboxScene {
       Math.hypot(target.x, target.z - 3.7),
     );
     this.barrel.position.z = this.recoil * 0.38;
-    // Move up to the embrasure in portrait so the ceiling cannot fill the phone screen.
-    const portrait = this.camera.aspect < 0.8;
-    this.camera.position.set(
-      this.grenadeBlast.shake.x,
-      (portrait ? 7 : 9.2) +
-        (reducedMotion ? 0 : Math.sin(this.visualTime * 1.3) * 0.025) +
-        this.grenadeBlast.shake.y,
-      (portrait ? -3.2 : 8.2) + this.grenadeBlast.shake.z,
-    );
-    this.camera.lookAt(
-      this.grenadeBlast.shake.x * 3,
-      (portrait ? -12 : 0) +
-        (reducedMotion ? 0 : this.recoil * 0.04) +
-        this.grenadeBlast.shake.y * 2,
-      -48,
-    );
-    this.camera.rotateZ(this.grenadeBlast.roll);
+    if (this.phoneSight) {
+      if (cursor && relative) {
+        this.phoneSight.followSwipe(this.camera, cursor.x, cursor.y);
+      } else if (!cursor) {
+        this.camera.lookAt(
+          battle.aimX,
+          beachHeight(battle.aimX, battle.aimZ) + 1,
+          battle.aimZ,
+        );
+      }
+    } else {
+      // Move up to the embrasure in portrait so the ceiling cannot fill the phone screen.
+      const portrait = this.camera.aspect < 0.8;
+      this.camera.position.set(
+        this.grenadeBlast.shake.x,
+        (portrait ? 7 : 9.2) +
+          (reducedMotion ? 0 : Math.sin(this.visualTime * 1.3) * 0.025) +
+          this.grenadeBlast.shake.y,
+        (portrait ? -3.2 : 8.2) + this.grenadeBlast.shake.z,
+      );
+      this.camera.lookAt(
+        this.grenadeBlast.shake.x * 3,
+        (portrait ? -12 : 0) +
+          (reducedMotion ? 0 : this.recoil * 0.04) +
+          this.grenadeBlast.shake.y * 2,
+        -48,
+      );
+      this.camera.rotateZ(this.grenadeBlast.roll);
+    }
     this.landingCraft.render(battle);
     this.infantry.render(
       {

@@ -1,6 +1,10 @@
 'use client';
 import { TouchControls, useTouchLayout } from './touch-controls';
-import { TouchDrag, type TouchAxis } from '@/lib/touch-input';
+import {
+  BEACH_PHONE_QUERY,
+  TouchDrag,
+  type TouchAxis,
+} from '@/lib/touch-input';
 import { useEffect, useRef, useState } from 'react';
 import {
   ArrowUpRight,
@@ -71,6 +75,8 @@ export default function PillboxGame({
   const audio = useRef<PillboxAudio | null>(null);
   const held = useRef(false);
   const touch = useTouchLayout();
+  const phone = useTouchLayout(BEACH_PHONE_QUERY);
+  const [zoom, setZoom] = useState(false);
   const touchFiring = useRef(false);
   const touchDrag = useRef(new TouchDrag());
   const keys = useRef(new Set<string>());
@@ -109,6 +115,8 @@ export default function PillboxGame({
     if (point) aimPillbox(battle.current, point.x, point.z);
   };
   const start = () => {
+    setZoom(false);
+    scene.current?.setPhoneZoom(false);
     battle.current = createPillboxBattle();
     battle.current.status = 'playing';
     release();
@@ -337,11 +345,15 @@ export default function PillboxGame({
             accumulator = 0;
             held.current = false;
           }
-          scene.current?.render(b, dt, reduced.current);
+          const rect = scene.current!.getRect();
+          const pointer = pointerAim.current.screen(rect);
+          const relative = pointerAim.current.isRelative;
+          scene.current!.render(b, dt, reduced.current, pointer, relative);
           if (reticleElement.current) {
-            const pointer = pointerAim.current.screen(scene.current!.getRect());
             const reticle = pointer
-              ? { ...pointer, visible: true }
+              ? relative && scene.current!.usesPhoneSight
+                ? { x: rect.width / 2, y: rect.height / 2, visible: true }
+                : { ...pointer, visible: true }
               : scene.current!.project(b.aimX, b.aimZ);
             if (reticle.visible) {
               reticleElement.current.style.transform = `translate3d(${reticle.x}px, ${reticle.y}px, 0) translate(-50%, -50%)`;
@@ -370,7 +382,10 @@ export default function PillboxGame({
         };
         wakeRef.current = wake;
         redrawRef.current = redraw;
-        scene.current.onResize = redraw;
+        scene.current.onResize = () => {
+          pointerAim.current.clear();
+          redraw();
+        };
         redraw();
         setLoaded(true);
       })
@@ -415,11 +430,17 @@ export default function PillboxGame({
     const origin = scene.current.project(
       battle.current.aimX,
       battle.current.aimZ,
+      true,
     );
-    pointerAim.current.moveRelative(delta.x * 0.8, delta.y * 0.8, {
-      x: rect.left + origin.x,
-      y: rect.top + origin.y,
-    });
+    const sensitivity = phone && zoom ? 0.4 : 0.8;
+    pointerAim.current.moveRelative(
+      delta.x * sensitivity,
+      delta.y * sensitivity,
+      {
+        x: rect.left + origin.x,
+        y: rect.top + origin.y,
+      },
+    );
   };
   const aimPointer = (e: React.PointerEvent<HTMLDivElement>) => {
     if (battle.current.status !== 'playing') return;
@@ -489,6 +510,18 @@ export default function PillboxGame({
           {!ready && (
             <span className="pillbox-wave-status">Wave {hud.wave} / 3</span>
           )}
+          {phone && playing && (
+            <button
+              aria-label="2× beach sight"
+              aria-pressed={zoom}
+              onClick={() => {
+                scene.current?.setPhoneZoom(!zoom);
+                setZoom(!zoom);
+              }}
+            >
+              2×
+            </button>
+          )}
           <button
             aria-label={sound ? 'Mute sound' : 'Enable sound'}
             onClick={() => {
@@ -548,10 +581,9 @@ export default function PillboxGame({
           </div>
           {touch && (
             <p className="touch-briefing-hint">
-              Swipe the left pad to aim; the sight stops when your thumb stops.
-              Lift and swipe again to keep moving. Hold Fire with your other
-              thumb. You can also drag the beach. Use short bursts and grenades
-              for foxholes.
+              Swipe the beach or the left pad to aim. Lift and swipe again to
+              keep moving. Hold Fire with your other thumb for short bursts.
+              {phone && ' Tap 2× for a closer look at the landing craft.'}
             </p>
           )}
           <p className="pillbox-hint">

@@ -362,7 +362,8 @@
   border: 2px solid #dfc283;
 }
 .tank-mobile .tank-header {
-  padding: 9px max(12px, env(safe-area-inset-right)) 9px
+  padding: max(9px, env(safe-area-inset-top))
+    max(12px, env(safe-area-inset-right)) 9px
     max(12px, env(safe-area-inset-left));
 }
 .tank-mobile .tank-header b {
@@ -376,12 +377,12 @@
 }
 .tank-mobile .tank-header button {
   padding: 8px;
-  min-width: 40px;
-  min-height: 40px;
+  min-width: 44px;
+  min-height: 44px;
 }
 .tank-mobile .tank-objective {
-  top: 63px;
-  left: 12px;
+  top: calc(max(9px, env(safe-area-inset-top)) + 54px);
+  left: max(12px, env(safe-area-inset-left));
   max-width: calc(100% - 24px);
   font-size: 11px;
   padding: 6px 9px;
@@ -413,13 +414,13 @@
 }
 .tank-mobile .tank-actions {
   bottom: 139px;
-  right: 20px;
+  right: max(20px, env(safe-area-inset-right));
   gap: 5px;
 }
 .tank-mobile .tank-actions button {
   font-size: 11px;
   padding: 7px 10px;
-  min-height: 40px;
+  min-height: 44px;
 }
 .tank-mobile .tank-brief {
   max-height: 100%;
@@ -466,7 +467,7 @@
   }
   .tank-mobile .tank-actions {
     bottom: 140px;
-    right: 12px;
+    right: max(12px, env(safe-area-inset-right));
     flex-direction: column;
   }
   .tank-mobile .tank-objective {
@@ -481,22 +482,21 @@
     gap: 1px;
   }
   .tank-mobile .tank-header button {
-    min-width: 35px;
     padding: 7px;
   }
   .tank-mobile .tank-header svg {
     width: 18px;
   }
   .tank-mobile .tank-aim {
-    right: 112px;
+    right: max(112px, calc(env(safe-area-inset-right) + 94px));
     width: 94px;
     height: 94px;
-    bottom: 24px;
+    bottom: max(24px, env(safe-area-inset-bottom));
   }
   .tank-mobile .tank-drive {
     width: 94px;
     height: 94px;
-    bottom: 24px;
+    bottom: max(24px, env(safe-area-inset-bottom));
   }
 }
 
@@ -513,5 +513,31 @@
     white-space: nowrap;
     background: #24332bd9;
     padding: 5px 8px;
+  }
+}
+
+@media (max-width: 374px) {
+  .tank-mobile .tank-header > div {
+    display: none;
+  }
+  .tank-mobile .tank-header nav {
+    width: 100%;
+    justify-content: space-between;
+  }
+}
+
+@media (max-width: 600px) and (orientation: landscape) {
+  .tank-mobile .tank-status {
+    bottom: max(12px, env(safe-area-inset-bottom));
+    left: calc(max(18px, env(safe-area-inset-left)) + 102px);
+    gap: 6px;
+  }
+  .tank-mobile .tank-components.tank-damaged {
+    bottom: 100%;
+    left: 0;
+  }
+  .tank-mobile .tank-actions {
+    bottom: calc(max(24px, env(safe-area-inset-bottom)) + 102px);
+    flex-direction: row;
   }
 }
