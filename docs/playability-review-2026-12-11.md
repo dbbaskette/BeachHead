@@ -113,3 +113,79 @@ Every stage was started and played in the in-app browser at 1280×720 after the 
 - Stage 4's infantry are small at the far end of the beach, and one breach costs 60 integrity.
 - `lib/pillbox/smolder.ts` is no longer used by the scene and is kept only because a test imports it.
 - README screenshots for Stages 1 and 4 show the earlier look.
+
+---
+
+# Round two — feedback after the first release
+
+Feedback, in the player's words: Stage 2 "might be too easy", "paratroopers are gone", "maybe fighter squadrons support bombers"; Stage 3 "the ocean flickers where waves crash" and "controls are sort of hard"; Stage 5 "seems to hang every so often".
+
+## Stage 2 — Hold the skies
+
+**"Paratroopers are gone."** They were being shot before they could jump. Round one moved the transports' entry further out and made aircraft easier to hit, so a decent gunner killed every transport first. With the same scripted gunner, parachutes opened per game (of 28 possible) fell from 11.5 to 0.8. Transports now start dropping 0.8 s after they appear, so every raid has parachutes in the sky whatever the gunner does.
+
+**Landed troops are now a threat you can see.** Before, a paratrooper who reached the ground vanished and the battery lost integrity at once. Now they land 70–190 m out, run across the dunes or wade through the surf, and throw a charge for 6% when they reach the battery. They can be shot directly or caught by a shell bursting within 3.6 m; the guns now depress ten degrees to reach the beach. An alarm counts the troops ashore and edge arrows point to them.
+
+**Fighter escorts.** Bombers arrive with two or three fighters weaving on station. Each peels off in turn and dives on the battery: a howl, a "Fighter diving" alarm and a red lead mark give 1.8 s of warning before eight strafing rounds at 1.25% each. Killing the diver in that window cancels the burst. It is a real choice (competent scripted gunner, eight games): bombers first ended on 23% battery, escorts first on 55%.
+
+**Harder.** 35 aircraft instead of 17 (7, 12 and 16 per raid); bombers about 13% faster; a tighter fuse allowance (1.1 on desktop, 2.4 on touch); 6% repair between raids instead of 10%. Raid 1 still introduces one threat at a time.
+
+| Scripted gunner (10 games each)   | Wins  | Battery at end of wins |
+| --------------------------------- | ----- | ---------------------- |
+| Does nothing                      | 0/10  | —                      |
+| Sloppy (4° aim error)             | 0/10  | —                      |
+| Casual (2.5°), ignores the beach  | 0/10  | —                      |
+| Casual (2.5°), shoots the beach   | 5/10  | 9%                     |
+| Competent (1.5°)                  | 9/10  | 48%                    |
+| Near-perfect (0.6°)               | 10/10 | 93%                    |
+| Touch, casual, shoots the beach   | 10/10 | 33%                    |
+
+Replayed in the browser at 1280×720: parachutes in raid 1, a bomber with two escorts, strafing damage, the troops-ashore alarm, the guns depressed onto wading and running troops. The phone layouts (844×390 and 390×844) were checked by the agent that built the stage.
+
+## Stage 3 — Air assault
+
+**Surf flicker.** The foam strip sits 12 cm above the water and the camera's depth range ran from 12 cm to 14 km, so at distance the two surfaces could not be told apart and swapped from frame to frame. The chase view now starts its depth range at 3 m and the foam is drawn with a depth offset.
+
+| Frame-to-frame change (lower is steadier) | Surf  | Open sea | Land |
+| ----------------------------------------- | ----- | -------- | ---- |
+| Before                                    | 13.47 | 3.04     | 3.12 |
+| After                                     | 3.69  | 2.74     | 3.01 |
+
+Measured at the same moment of pass 1 by differencing consecutive 320×180 captures. The cockpit view keeps its 12 cm near plane (the cockpit frame needs it) and gets the depth offset only; it was not measured.
+
+**Controls.** The old scheme asked for two different skills at once: the aircraft chased the cursor, the camera followed the aircraft, so the ground slid under a cursor that was held still; and bombs fell from the aircraft, so a hit needed the whole aircraft lined up while a second ring showed where that was.
+
+- **One sight for both weapons.** A bomb is now thrown to land on the ring under the sight, anywhere from 80 to 560 m ahead and 150 m to either side. If the sight has locked a target, the throw leads it for the bomb's whole fall.
+- **The aircraft leans, it does not chase.** It moves up to 60 m toward the sight (30% of the sight's offset), enough to slide clear of a flak disc, and the camera holds near the route centreline so the view stays still.
+- **Sticky lock.** Once the sight has a target it tolerates 2.4× the usual drift before letting go.
+- Briefing, hint and README text now say this. The touch pad is labelled Aim.
+
+Checked in the browser at 1280×720 chase view (four pointed drops with the ring red, four kills), cockpit view (two drops, two kills) and 390×844 (layout and framing). `lib/air/simulation.test.ts` covers the throw, its far limit, the lead on a moving craft and the sticky lock.
+
+## Stage 5 — Beneath the guns
+
+**The hang.** Two shadow-casting lights were being switched on and off as the player moved: the daylight through the embrasure (off beyond the first tunnel) and the two nearest lamp shadows (off beyond 20 m). three.js builds its shaders for a specific set of lights, so each new combination recompiled every material on screen in one frame.
+
+| Room tour, every room, four headings each | Shader compiles during play | Worst frame |
+| ----------------------------------------- | --------------------------- | ----------- |
+| Before                                    | 40                          | 2,499 ms    |
+| After                                     | 0                           | about 60 ms |
+
+- The light set is now constant. The embrasure light is dimmed to zero instead of hidden, and an idle lamp shadow is faded out and stops redrawing its map instead of being switched off.
+- One throwaway frame is drawn behind the briefing with every room, guard and effect visible, so first blood, first dust, first grenade and the first step into each room no longer compile anything mid-fight.
+- The "after" tour also fired in every room, threw a grenade and killed a guard. The one remaining slow frame (55–60 ms, once per run) had no slow graphics call in it and moved between runs; it looks like a garbage-collection pause and was not chased further.
+
+Timings are from a development build in a background browser pane, so the absolute numbers are indicative. The compile counts do not depend on the machine. Lighting was compared against the released build at the same spot in the munitions room and looked the same.
+
+## Round two — checks and gaps
+
+`npm test` 305 pass; `npx tsc --noEmit` clean; oxlint no findings; production build completes.
+
+Not verified:
+
+- No person has played these changes. Stage 2 balance comes from scripted gunners, and the near-perfect one is barely hurt.
+- Sound: the dive howl, assault blast and ground impacts were not listened to.
+- Real phones: touch was checked by viewport emulation only.
+- Stage 2's escort weave and bank happen 600–960 m out and were confirmed by test, not seen close up.
+- Stage 3's cockpit-view surf was not measured, and a full three-pass mission was not flown by hand with the new controls.
+- Stage 5 frame times are from a development build in a background pane.

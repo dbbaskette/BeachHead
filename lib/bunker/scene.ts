@@ -255,7 +255,8 @@ export class BunkerScene {
   onResize?: () => void;
   private environment: T.WebGLRenderTarget;
   private resources = new Set<T.Texture>();
-  private detailShadows = false;
+  private sunIntensity = 170;
+  private warming = false;
   private mobileLights: BunkerMobileLights;
   private guardFrustum = new T.Frustum();
   private viewProjection = new T.Matrix4();
@@ -292,7 +293,6 @@ export class BunkerScene {
   });
   readonly ready: Promise<void>;
   constructor(host: HTMLElement, touch: boolean) {
-    this.detailShadows = !touch;
     this.renderer = new T.WebGLRenderer({
       antialias: !touch,
       powerPreference: 'high-performance',
@@ -312,7 +312,7 @@ export class BunkerScene {
     this.scene.background = new T.Color('#6f8991');
     this.scene.fog = new T.FogExp2('#33332f', 0.012);
     this.scene.add(new T.HemisphereLight('#c5d5d4', '#484035', 0.42));
-    this.embrasureSun.intensity = touch ? 45 : 170;
+    this.embrasureSun.intensity = this.sunIntensity = touch ? 45 : 170;
     this.embrasureSun.position.set(-15, 5.2, 9.5);
     this.embrasureSun.target.position.set(2.5, 1.1, 7.8);
     this.embrasureSun.castShadow = !touch;
@@ -1516,8 +1516,10 @@ export class BunkerScene {
     this.sea.visible = vis.has(0);
     this.sky.visible = vis.has(0);
     const nearEmbrasure = b.z >= -12 && b.x <= 10;
-    this.embrasureSun.visible = nearEmbrasure;
-    this.embrasureSun.castShadow = this.detailShadows && nearEmbrasure;
+    // Dimmed, never hidden: toggling `visible` or `castShadow` changes the light set and
+    // makes three.js recompile every material on screen, which froze the game mid-corridor.
+    this.embrasureSun.intensity = nearEmbrasure ? this.sunIntensity : 0;
+    this.embrasureSun.shadow.autoUpdate = nearEmbrasure;
     this.mobileLights.update(this.camera.position, frame, (pos) =>
       vis.has(roomIndexAt(pos.x, pos.z)),
     );
@@ -1800,8 +1802,48 @@ export class BunkerScene {
     this.sea.position.y = -3 + Math.sin(b.time * 0.45) * 0.07;
     const seaNormal = (this.sea.material as T.MeshStandardMaterial).normalMap;
     if (seaNormal) seaNormal.offset.set(b.time * 0.009, b.time * 0.004);
+    const restore = this.warming ? this.exposeAll() : null;
     if (this.post) this.post.render();
     else this.renderer.render(this.scene, this.camera);
+    restore?.();
+  }
+  /**
+   * Draws one throwaway frame with every room, guard and effect switched on and culling off,
+   * so each shader is compiled behind the briefing rather than the first time it is needed
+   * mid-fight (first blood, first dust, first grenade, first step into a new room).
+   */
+  prewarm(b: BunkerState) {
+    this.warming = true;
+    try {
+      this.render(b, 0, [], true);
+    } finally {
+      this.warming = false;
+    }
+  }
+  private exposeAll() {
+    const undo: Array<() => void> = [];
+    this.scene.traverse((o) => {
+      if (o instanceof T.Light) {
+        // The light set itself must stay exactly as it is in play; only refresh its shadows.
+        if (o instanceof T.SpotLight && o.castShadow)
+          o.shadow.needsUpdate = true;
+        return;
+      }
+      if (!o.visible) {
+        o.visible = true;
+        undo.push(() => (o.visible = false));
+      }
+      if (!(o instanceof T.Mesh)) return;
+      if (o.frustumCulled) {
+        o.frustumCulled = false;
+        undo.push(() => (o.frustumCulled = true));
+      }
+      if (o instanceof T.InstancedMesh && o.count === 0) {
+        o.count = 1;
+        undo.push(() => (o.count = 0));
+      }
+    });
+    return () => undo.forEach((step) => step());
   }
   private release(root: T.Object3D) {
     const geometries = new Set<T.BufferGeometry>(),

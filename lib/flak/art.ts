@@ -1087,33 +1087,90 @@ export function gun(a: FlakArt): FlakGun {
   base.add(yaw);
   return { root: base, yaw, cradle, barrels, flashes };
 }
+/** Distance from the paratrooper's origin down to the soles of the boots. */
+export const TROOPER_FEET = 1.19;
+/**
+ * A paratrooper facing −Z: helmet, pack, slung rifle and legs that swing from
+ * the hip, so the same figure hangs under a canopy and runs once it is down.
+ */
 export function paratrooper(a: FlakArt) {
   const root = new T.Group(),
     body = new T.Group();
-  a.mesh(body, a.sphere, a.olivePaint, [0, 0, 0], [0.28, 0.48, 0.19]);
-  a.mesh(body, a.sphere, a.olivePaint, [0, 0.64, 0], [0.22, 0.17, 0.22]);
-  a.mesh(body, a.sphere, a.wood, [0, 0.49, -0.04], [0.16, 0.15, 0.16]);
+  // Jump smock, shoulders and hips.
+  a.mesh(body, a.sphere, a.olivePaint, [0, 0.02, 0], [0.27, 0.46, 0.18]);
+  a.mesh(body, a.sphere, a.olivePaint, [0, 0.3, 0], [0.33, 0.17, 0.19]);
+  a.mesh(body, a.sphere, a.olivePaint, [0, -0.34, 0], [0.25, 0.16, 0.18]);
+  // Head under a steel helmet with a low brim.
+  a.mesh(body, a.sphere, a.wood, [0, 0.55, -0.03], [0.13, 0.15, 0.14]);
+  a.mesh(body, a.sphere, a.olivePaint, [0, 0.63, 0], [0.19, 0.13, 0.2]);
+  a.mesh(body, a.cylinder, a.olivePaint, [0, 0.585, 0], [0.205, 0.022, 0.215]);
   for (const side of [-1, 1]) {
-    const leg = a.block(
+    // Arms bent to the rifle.
+    const upper = a.block(
       body,
       a.olivePaint,
-      [side * 0.18, -0.63, 0],
-      [0.18, 0.55, 0.18],
+      [side * 0.36, 0.14, -0.04],
+      [0.13, 0.4, 0.14],
     );
-    leg.rotation.z = side * 0.2;
-    a.block(body, a.dark, [side * 0.23, -0.98, -0.07], [0.19, 0.16, 0.32]);
-    const arm = a.block(
+    upper.rotation.set(-0.5, 0, -side * 0.3);
+    const fore = a.block(
       body,
       a.olivePaint,
-      [side * 0.39, 0.12, 0],
-      [0.14, 0.55, 0.14],
+      [side * 0.26, -0.06, -0.24],
+      [0.11, 0.11, 0.36],
     );
-    arm.rotation.z = -side * 0.45;
-    a.block(body, a.pale, [side * 0.13, 0.06, -0.205], [0.05, 0.7, 0.035]);
+    fore.rotation.y = side * 0.75;
+    a.mesh(
+      body,
+      a.sphere,
+      a.wood,
+      [side * 0.13, -0.05, -0.36],
+      [0.06, 0.06, 0.07],
+    );
+    // Harness risers and webbing.
+    a.block(body, a.pale, [side * 0.13, 0.08, -0.19], [0.05, 0.66, 0.03]);
   }
-  a.block(body, a.olivePaint, [0, 0, 0.23], [0.43, 0.6, 0.18]);
+  a.block(body, a.pale, [0, -0.2, -0.185], [0.5, 0.06, 0.03]);
+  // Reserve chute on the chest, main pack and bedroll on the back.
+  a.block(body, a.olivePaint, [0, -0.02, -0.2], [0.3, 0.2, 0.12]);
+  a.block(body, a.olivePaint, [0, 0.04, 0.22], [0.42, 0.56, 0.17]);
+  const roll = a.mesh(
+    body,
+    a.cylinder,
+    a.olivePaint,
+    [0, 0.36, 0.24],
+    [0.085, 0.46, 0.085],
+  );
+  roll.rotation.z = Math.PI / 2;
+  // Rifle carried across the chest: stock, receiver and barrel.
+  const rifle = new T.Group();
+  a.block(rifle, a.wood, [0.2, -0.03, 0], [0.34, 0.085, 0.05]);
+  a.block(rifle, a.dark, [-0.08, 0, 0], [0.3, 0.06, 0.045]);
+  a.mesh(
+    rifle,
+    a.cylinder,
+    a.dark,
+    [-0.44, 0.012, 0],
+    [0.016, 0.46, 0.016],
+  ).rotation.z = Math.PI / 2;
+  rifle.position.set(0, -0.08, -0.34);
+  rifle.rotation.z = 0.5;
+  body.add(rifle);
+  rifle.updateMatrix();
   consolidate(body, a);
   root.add(body);
+  for (const side of [-1, 1]) {
+    // Each leg hangs from the hip so it can swing: thigh, bloused trouser, boot.
+    const leg = new T.Group();
+    leg.name = side < 0 ? 'leg-0' : 'leg-1';
+    a.mesh(leg, a.cylinder, a.olivePaint, [0, -0.19, 0], [0.105, 0.4, 0.11]);
+    a.mesh(leg, a.cylinder, a.olivePaint, [0, -0.5, 0.005], [0.09, 0.3, 0.095]);
+    a.mesh(leg, a.sphere, a.olivePaint, [0, -0.6, 0], [0.11, 0.07, 0.115]);
+    a.block(leg, a.olivePaint, [0, -0.72, -0.05], [0.14, 0.14, 0.3]);
+    consolidate(leg, a);
+    leg.position.set(side * 0.14, -0.4, 0);
+    root.add(leg);
+  }
   const canopy = new T.Group();
   canopy.name = 'canopy';
   if (!a.trooperFabric) {
@@ -1157,5 +1214,6 @@ export function paratrooper(a: FlakArt) {
   }
   canopy.add(new T.LineSegments(a.trooperLines, a.trooperLineMat));
   root.add(canopy);
-  return { root, canopy };
+  const legs = root.children.filter((c) => c.name.startsWith('leg-'));
+  return { root, canopy, legs };
 }

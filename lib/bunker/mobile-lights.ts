@@ -2,6 +2,22 @@ import * as T from 'three';
 
 type LocalLight = T.PointLight | T.SpotLight;
 
+/**
+ * Shadow slots keep `castShadow` fixed for the whole mission. Flipping it changes the light
+ * set, and three.js then recompiles every material on screen — a visible freeze mid-fight.
+ * An idle slot instead fades its shadow out and stops redrawing its map.
+ */
+export function setShadow(slot: T.SpotLight, on: boolean) {
+  if (!slot.castShadow) return;
+  slot.shadow.intensity = on ? 1 : 0;
+  slot.shadow.autoUpdate = on;
+  // One draw so the map exists before the first frame samples it.
+  if (!on && !slot.shadow.map) slot.shadow.needsUpdate = true;
+}
+/** Whether a pooled slot is drawing a shadow right now. */
+export const shadowing = (slot: T.SpotLight) =>
+  slot.castShadow && slot.shadow.autoUpdate && slot.shadow.intensity > 0;
+
 export type BunkerLightPoolOptions = {
   maxSpots?: number;
   maxPoints?: number;
@@ -124,7 +140,7 @@ export class BunkerMobileLights {
         const source = assigned[i];
         if (!source) {
           slot.intensity = 0;
-          if (slot instanceof T.SpotLight) slot.castShadow = false;
+          if (slot instanceof T.SpotLight) setShadow(slot, false);
           continue;
         }
         slot.position.copy(source.position);
@@ -158,10 +174,13 @@ export class BunkerMobileLights {
           slot.angle = source.angle;
           slot.penumbra = source.penumbra;
           slot.target.position.copy(source.target.position);
-          slot.castShadow =
+          setShadow(
+            slot,
             i < this.maxShadows &&
-            source.position.distanceToSquared(position) <= this.shadowRangeSq &&
-            slot.intensity > 0.05;
+              source.position.distanceToSquared(position) <=
+                this.shadowRangeSq &&
+              slot.intensity > 0.05,
+          );
         }
       }
     }

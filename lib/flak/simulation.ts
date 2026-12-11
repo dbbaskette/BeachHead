@@ -1,4 +1,6 @@
 export type Vec = { x: number; y: number; z: number };
+export const clamp = (n: number, lo: number, hi: number) =>
+  Math.max(lo, Math.min(hi, n));
 export type AircraftKind = 'bomber' | 'transport' | 'fighter';
 export type TargetKind = AircraftKind | 'trooper' | 'bomb';
 export type Aircraft = Vec & {
@@ -13,12 +15,31 @@ export type Aircraft = Vec & {
   payload: number;
   dropClock: number;
   hit: Vec | null;
+  /** Fighters escort a bomber group, then dive on the battery and climb away. */
+  mode: 'cruise' | 'escort' | 'dive' | 'climb';
+  /** Formation track point, cruise velocity and weave phase (escorts). */
+  tx: number;
+  ty: number;
+  tz: number;
+  cvx: number;
+  cvz: number;
+  phase: number;
+  /** Horizontal range from the battery at which an escort peels off. */
+  peel: number;
+  /** Bank angle in radians, positive to the right of the heading. */
+  roll: number;
 };
 export type Trooper = Vec & {
   id: number;
   age: number;
   health: number;
+  vx: number;
   vy: number;
+  vz: number;
+  /** Under canopy, running for the battery, or gone to ground after the assault. */
+  state: 'air' | 'ground' | 'spent';
+  /** Seconds on the ground. */
+  ground: number;
 };
 export type Round = Vec & {
   id: number;
@@ -39,7 +60,9 @@ export type FlakEvent = {
     | 'bombkill'
     | 'blast'
     | 'landing'
-    | 'escape'
+    | 'assault'
+    | 'ground'
+    | 'dive'
     | 'strafe'
     | 'strike'
     | 'reload'
@@ -51,7 +74,7 @@ export type FlakEvent = {
   target?: TargetKind;
   /** Score awarded by this event. */
   points?: number;
-  /** Event magnitude: streak length, battery damage or raid number. */
+  /** Event magnitude: streak length, battery damage, raid number, or 1 for a sea splash. */
   value?: number;
 };
 export type FlakState = {
@@ -72,6 +95,8 @@ export type FlakState = {
   stopped: number;
   bombsStopped: number;
   landed: number;
+  /** Landed paratroopers that reached the battery and assaulted it. */
+  assaults: number;
   escaped: number;
   kills: Record<AircraftKind, number>;
   score: number;
@@ -88,11 +113,68 @@ export type FlakState = {
   enemyRounds: Round[];
   events: FlakEvent[];
 };
-export const RAIDS = [
-  0, 3.5, 9, 15, 20, 34, 37, 42, 47, 53, 64, 67, 72, 77, 82, 87, 92,
-];
-/** Index of the first aircraft in each of the three raids. */
-export const RAID_STARTS = [0, 5, 10];
+export type Sortie = {
+  /** Seconds into the battle. */
+  at: number;
+  kind: AircraftKind;
+  raid: number;
+  /** Metres to the right of the track that passes over the battery. */
+  lane: number;
+  /** Formation station for escorts: 0 right wing, 1 left wing, 2 top cover. */
+  slot: number;
+};
+export const RAID_COUNT = 3;
+/** Battery repair, in percent, during the lull before raids two and three. */
+export const REPAIR = 6;
+function plan(): Sortie[] {
+  const list: Sortie[] = [];
+  const transports = (raid: number, at: number, lanes: number[]) =>
+    lanes.forEach((lane, i) =>
+      list.push({ at: at + i * 2.5, kind: 'transport', raid, lane, slot: 0 }),
+    );
+  /** A bomber group in trail, with its escort formed on the leader. */
+  const bombers = (
+    raid: number,
+    at: number,
+    lanes: number[],
+    escorts: number,
+  ) => {
+    lanes.forEach((lane, i) =>
+      list.push({ at: at + i * 2.2, kind: 'bomber', raid, lane, slot: 0 }),
+    );
+    for (let slot = 0; slot < escorts; slot++)
+      list.push({ at, kind: 'fighter', raid, lane: lanes[0], slot });
+  };
+  // Raid 1 teaches each threat in turn: parachutes, a lone bomber, an escort.
+  transports(1, 0, [-150, -195]);
+  bombers(1, 11, [0], 0);
+  bombers(1, 21, [12], 2);
+  transports(1, 26, [-165]);
+  // Raid 2 overlaps them.
+  bombers(2, 46, [-14, 14], 2);
+  transports(2, 50, [-150, -195]);
+  bombers(2, 61, [0, 22], 3);
+  transports(2, 66, [-175]);
+  // Raid 3 keeps two groups in the sky at once.
+  transports(3, 88, [-150, -195]);
+  bombers(3, 90, [-16, 16, 0], 3);
+  transports(3, 102, [-165, -210]);
+  bombers(3, 105, [0, 24, -24], 3);
+  return list
+    .map((sortie, order) => ({ sortie, order }))
+    .sort((a, b) => a.sortie.at - b.sortie.at || a.order - b.order)
+    .map((entry) => entry.sortie);
+}
+/** Every aircraft of the three raids, in order of arrival. */
+export const SORTIES: readonly Sortie[] = plan();
+/** Most aircraft of each kind alive at once; the renderer pools this many. */
+export const POOL: Record<AircraftKind, number> = {
+  bomber: 6,
+  transport: 5,
+  fighter: 9,
+};
+/** Most paratroopers alive at once, in the air and on the ground. */
+export const TROOP_POOL = 36;
 export const SPEED = 820;
 export const GRAVITY = 9.81;
 export const MAGAZINE = 80;
@@ -103,9 +185,9 @@ export const ZERO = 600;
 export const PLANE_SCALE = 1.6;
 export const TROOPER_SCALE = 1.6;
 /** Time-fused 20 mm shells are forgiving: a close pass counts as a hit. */
-export const FUSE = 1.3;
+export const FUSE = 1.1;
 /** Wider allowance for touch aiming. */
-export const TOUCH_FUSE = 2.6;
+export const TOUCH_FUSE = 2.4;
 /** A shell that passes within this distance bursts beside the aircraft. */
 export const NEAR_MISS = 30;
 /** Trunnion axis of the mount; the cradle elevates about it. */
@@ -113,7 +195,8 @@ export const PIVOT = { x: 0, y: 6.3, z: 4 };
 /** The gunner's eye rides the cradle: above the breeches and behind the trunnion. */
 export const EYE_UP = 0.92;
 export const EYE_BACK = 1.9;
-export const MIN_PITCH = 0.04;
+/** Ten degrees of depression, as on the real mount, reaches landed troops on the beach and dunes. */
+export const MIN_PITCH = -0.17;
 export const MAX_PITCH = 1.25;
 /** Bore positions on the cradle (right, up) in firing order; the upper pair sits wider. */
 export const BARRELS: readonly (readonly [number, number])[] = [
@@ -123,6 +206,60 @@ export const BARRELS: readonly (readonly [number, number])[] = [
   [-0.52, 0.2],
 ];
 export const BARREL_LENGTH = 3.02;
+/** The battery the raids are after: the centre of the emplacement at ground level. */
+export const BATTERY = { x: 0, z: 4 };
+/** Unit vector of the offshore-to-inland track every raid flies, and its right-hand normal. */
+const TRACK = {
+  x: 1 / Math.hypot(1, 0.6875),
+  z: 0.6875 / Math.hypot(1, 0.6875),
+};
+const ACROSS = { x: -TRACK.z, z: TRACK.x };
+/** Ground speeds in metres per second. */
+export const CRUISE: Record<AircraftKind, number> = {
+  bomber: 60,
+  transport: 52,
+  fighter: 60,
+};
+export const DIVE_SPEED = 104;
+/** Seconds between a fighter rolling in and its first burst. */
+export const DIVE_WARNING = 1.8;
+/** Battery damage from each strafing round that lands inside the emplacement. */
+export const STRAFE_DAMAGE = 1.25;
+/** A diving fighter holds its fire until it is this close. */
+export const STRAFE_RANGE = 310;
+/** Rounds in a strafing pass. */
+export const STRAFE_ROUNDS = 8;
+/** Parachute descent, wind drift and the pace of troops once they are down. */
+export const DESCENT = 6.2;
+export const WIND = { x: 5.9, z: 8.2 };
+/** The first paratrooper jumps this soon after a transport appears, the rest at this interval. */
+export const JUMP_DELAY = 0.8;
+export const JUMP_INTERVAL = 0.9;
+export const RUN = 4.6;
+export const WADE = 2.4;
+/** Landed troops throw their charges from this far out. */
+export const ASSAULT_RANGE = 15;
+export const ASSAULT_DAMAGE = 6;
+/** A falling bomb is a small target: this plus the fuse allowance. */
+export const BOMB_RADIUS = 1.2;
+/** A shell bursting on the ground cuts down troops this close. */
+export const SPLASH = 3.6;
+const smoothstep = (x: number, lo: number, hi: number) => {
+  const t = clamp((x - lo) / (hi - lo), 0, 1);
+  return t * t * (3 - 2 * t);
+};
+/** Coastal dune profile: level around the battery, sloping below sea level offshore. */
+export function groundHeight(x: number, z: number): number {
+  const dune =
+    2.3 +
+    Math.sin(x * 0.008) *
+      Math.sin(z * 0.013) *
+      Math.min(17, Math.max(0, z) * 0.08) +
+    Math.sin(x * 0.021 + z * 0.019) * 1.3;
+  const shoreZ = -82 + Math.sin(x * 0.015) * 6;
+  const t = smoothstep(z, shoreZ - 38, shoreZ + 52);
+  return -2.4 + (dune + 2.4) * t;
+}
 export const SCORE: Record<TargetKind, number> = {
   fighter: 300,
   bomber: 250,
@@ -130,8 +267,6 @@ export const SCORE: Record<TargetKind, number> = {
   bomb: 150,
   trooper: 75,
 };
-export const clamp = (n: number, lo: number, hi: number) =>
-  Math.max(lo, Math.min(hi, n));
 /** Cradle-space offset (right, up, forward) to world space. */
 export function cradlePoint(
   s: Pick<FlakState, 'yaw' | 'pitch'>,
@@ -173,6 +308,7 @@ export function createFlak(fuse = FUSE): FlakState {
     stopped: 0,
     bombsStopped: 0,
     landed: 0,
+    assaults: 0,
     escaped: 0,
     kills: { bomber: 0, transport: 0, fighter: 0 },
     score: 0,
@@ -269,44 +405,66 @@ function startReload(s: FlakState) {
   s.reload = RELOAD;
   s.events.push({ kind: 'reload', at: { ...PIVOT } });
 }
-export const raidOf = (index: number) =>
-  index >= RAID_STARTS[2] ? 3 : index >= RAID_STARTS[1] ? 2 : 1;
-export function aircraftKind(index: number): AircraftKind {
-  return [0, 1, 4, 6, 9, 11, 14].includes(index)
-    ? 'transport'
-    : [3, 7, 10, 13, 16].includes(index)
-      ? 'fighter'
-      : 'bomber';
-}
+/** Escort stations relative to the lead bomber: metres right, up and ahead. */
+const STATIONS: readonly (readonly [number, number, number])[] = [
+  [44, 20, -34],
+  [-44, 26, -34],
+  [0, 46, 26],
+];
+/** Along-track distance from the battery at which each kind appears. */
+const ENTRY: Record<AircraftKind, number> = {
+  bomber: -930,
+  transport: -440,
+  fighter: -930,
+};
 export function spawnAircraft(s: FlakState, index: number) {
-  const kind = aircraftKind(index);
-  // Every raid follows the same offshore-to-inland bearing. Transports use
-  // an offset drop corridor; attack aircraft pass over the battery. They
-  // appear far enough out that the gunner has time to find the range.
-  const x = kind === 'transport' ? -520 : kind === 'fighter' ? -760 : -700;
-  const vx = kind === 'transport' ? 43 : kind === 'fighter' ? 82 : 44;
+  const { kind, lane, slot } = SORTIES[index];
+  const station = kind === 'fighter' ? STATIONS[slot % STATIONS.length] : null;
+  const across = lane + (station ? station[0] : 0),
+    along = ENTRY[kind] + (station ? station[2] : 0);
+  // Every raid follows the same offshore-to-inland bearing. Bombers pass over
+  // the battery, transports run in along the shore, and all of them appear far
+  // enough out that the gunner has time to find the range.
+  const x = BATTERY.x + TRACK.x * along + ACROSS.x * across,
+    z = BATTERY.z + TRACK.z * along + ACROSS.z * across;
+  const y =
+    kind === 'bomber'
+      ? 180 + (index % 3) * 8
+      : kind === 'transport'
+        ? 150 + (index % 3) * 9
+        : 180 + station![1];
+  const vx = TRACK.x * CRUISE[kind],
+    vz = TRACK.z * CRUISE[kind];
   s.planes.push({
     id: ++s.serial,
     kind,
     x,
-    y:
-      kind === 'bomber'
-        ? 180
-        : kind === 'fighter'
-          ? 108
-          : 155 + (index % 3) * 9,
-    z: x * 0.6875 + (kind === 'transport' ? -190 : 4),
+    y,
+    z,
     vx,
     vy: 0,
-    vz: vx * 0.6875,
-    health: kind === 'bomber' ? 5 : kind === 'fighter' ? 3 : 4,
+    vz,
+    health: kind === 'bomber' ? 5 : kind === 'fighter' ? 2 : 5,
     age: 0,
     falling: 0,
-    payload: kind === 'bomber' ? 1 : kind === 'fighter' ? 12 : 4,
-    dropClock: 0,
+    payload: kind === 'bomber' ? 1 : kind === 'fighter' ? STRAFE_ROUNDS : 4,
+    dropClock: kind === 'transport' ? JUMP_DELAY : 0,
     hit: null,
+    mode: kind === 'fighter' ? 'escort' : 'cruise',
+    tx: x,
+    ty: y,
+    tz: z,
+    cvx: vx,
+    cvz: vz,
+    phase: index * 2.4 + slot * 2.1,
+    // Wingmen roll in one after another rather than all at once.
+    peel: 600 - slot * 80,
+    roll: 0,
   });
 }
+/** Signed distance along the raid track from the point abeam of the battery. */
+const alongTrack = (p: Vec) =>
+  (p.x - BATTERY.x) * TRACK.x + (p.z - BATTERY.z) * TRACK.z;
 const _phFrom: Vec = { x: 0, y: 0, z: 0 };
 const _phTo: Vec = { x: 0, y: 0, z: 0 };
 const _phRadius: Vec = { x: 0, y: 0, z: 0 };
@@ -437,13 +595,7 @@ export function flakSummary(s: FlakState) {
   const integrityBonus = won ? Math.round(s.integrity) * 20 : 0;
   const accuracyBonus = Math.round(hitRate * 1500);
   const total = s.score + integrityBonus + accuracyBonus;
-  const stars = !won
-    ? 0
-    : s.integrity >= 80 && s.downed >= RAIDS.length - 2
-      ? 3
-      : s.integrity >= 50
-        ? 2
-        : 1;
+  const stars = !won ? 0 : s.integrity >= 70 ? 3 : s.integrity >= 40 ? 2 : 1;
   return {
     won,
     score: s.score,
@@ -453,6 +605,152 @@ export function flakSummary(s: FlakState) {
     stars,
     accuracy: hitRate,
   };
+}
+const GONE = -999;
+/** A strafing round from a diving fighter: a short beaten zone that sweeps the emplacement. */
+function strafe(s: FlakState, p: Aircraft) {
+  const range = Math.hypot(p.x - BATTERY.x, p.z - BATTERY.z);
+  const flight = Math.hypot(range, p.y) / 440;
+  // Some rounds fall short or wide of the emplacement.
+  const dx = BATTERY.x + (p.payload - STRAFE_ROUNDS / 2) * 3.2 - p.x,
+    dz = BATTERY.z + Math.sin(p.payload * 2.4) * 8 - p.z;
+  const dy = -p.y + 0.5 * GRAVITY * flight * flight;
+  const length = Math.hypot(dx, dy, dz);
+  const at = { x: p.x, y: p.y - 0.8, z: p.z };
+  s.enemyRounds.push({
+    ...at,
+    id: ++s.serial,
+    vx: (dx / length) * 440,
+    vy: (dy / length) * 440,
+    vz: (dz / length) * 440,
+    age: 0,
+  });
+  s.events.push({ kind: 'strafe', at });
+  p.payload--;
+  p.dropClock = 0.13;
+}
+function flyFighter(s: FlakState, p: Aircraft, dt: number) {
+  const pvx = p.vx,
+    pvz = p.vz;
+  const range = Math.hypot(p.x - BATTERY.x, p.z - BATTERY.z);
+  if (p.mode === 'escort') {
+    // Hold station on the bomber track, weaving across it.
+    p.tx += p.cvx * dt;
+    p.tz += p.cvz * dt;
+    const a = p.age * 0.85 + p.phase,
+      b = p.age * 0.6 + p.phase * 1.7;
+    const right = Math.sin(a) * 15,
+      rightRate = Math.cos(a) * 15 * 0.85;
+    p.x = p.tx + ACROSS.x * right;
+    p.z = p.tz + ACROSS.z * right;
+    p.y = p.ty + Math.sin(b) * 6;
+    p.vx = p.cvx + ACROSS.x * rightRate;
+    p.vz = p.cvz + ACROSS.z * rightRate;
+    p.vy = Math.cos(b) * 6 * 0.6;
+    if (range < p.peel) {
+      p.mode = 'dive';
+      p.dropClock = DIVE_WARNING;
+      s.events.push({
+        kind: 'dive',
+        at: { x: p.x, y: p.y, z: p.z },
+        target: 'fighter',
+      });
+    }
+  } else {
+    let wx: number, wy: number, wz: number;
+    if (p.mode === 'dive') {
+      // Nose onto the emplacement and build speed.
+      const dx = BATTERY.x - p.x,
+        dy = 8 - p.y,
+        dz = BATTERY.z - p.z;
+      const length = Math.hypot(dx, dy, dz);
+      wx = (dx / length) * DIVE_SPEED;
+      wy = (dy / length) * DIVE_SPEED;
+      wz = (dz / length) * DIVE_SPEED;
+      p.dropClock -= dt;
+      if (p.payload && p.dropClock <= 0 && length < STRAFE_RANGE) strafe(s, p);
+      if (!p.payload || length < 105 || p.y < 34) p.mode = 'climb';
+    } else {
+      // Pull out along the same heading and climb away inland.
+      const speed = Math.hypot(p.vx, p.vz) || 1;
+      wx = (p.vx / speed) * DIVE_SPEED * 0.96;
+      wz = (p.vz / speed) * DIVE_SPEED * 0.96;
+      wy = 26;
+    }
+    const turn = Math.min(1, dt * 2.4);
+    p.vx += (wx - p.vx) * turn;
+    p.vy += (wy - p.vy) * turn;
+    p.vz += (wz - p.vz) * turn;
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    p.z += p.vz * dt;
+  }
+  // Bank into the turn: lateral acceleration against gravity.
+  const speed = Math.hypot(p.vx, p.vz) || 1;
+  const lateral =
+    (((p.vx - pvx) / dt) * -p.vz + ((p.vz - pvz) / dt) * p.vx) / speed;
+  const bank = clamp(Math.atan2(lateral, GRAVITY), -1.15, 1.15);
+  p.roll += (bank - p.roll) * Math.min(1, dt * 5);
+}
+function flyTrooper(s: FlakState, p: Trooper, dt: number) {
+  p.age += dt;
+  if (p.state === 'spent') {
+    p.ground += dt;
+    if (p.ground > 6) p.y = GONE;
+    return;
+  }
+  if (p.state === 'air') {
+    const live = p.health > 0;
+    p.vx = live ? WIND.x : 1;
+    p.vz = live ? WIND.z : 2;
+    p.vy = live && p.age >= 0.65 ? -DESCENT : p.vy - GRAVITY * dt;
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    p.z += p.vz * dt;
+    const floor = Math.max(0, groundHeight(p.x, p.z));
+    if (p.y > floor) return;
+    if (!live) {
+      p.y = GONE;
+      return;
+    }
+    p.y = floor;
+    p.state = 'ground';
+    p.ground = 0;
+    s.landed++;
+    s.events.push({ kind: 'landing', at: { x: p.x, y: floor, z: p.z } });
+    return;
+  }
+  // On the ground: make for the battery and put a charge into it.
+  p.ground += dt;
+  const dx = BATTERY.x - p.x,
+    dz = BATTERY.z - p.z;
+  const range = Math.hypot(dx, dz);
+  if (range <= ASSAULT_RANGE) {
+    s.integrity -= ASSAULT_DAMAGE;
+    s.assaults++;
+    p.state = 'spent';
+    p.ground = 0;
+    p.vx = p.vz = 0;
+    s.events.push({
+      kind: 'assault',
+      at: {
+        x: p.x + (dx / range) * 6,
+        y: p.y + 1.5,
+        z: p.z + (dz / range) * 6,
+      },
+      value: ASSAULT_DAMAGE,
+    });
+    return;
+  }
+  const ground = groundHeight(p.x, p.z);
+  const pace = ground < -0.3 ? WADE : RUN;
+  p.vx = (dx / range) * pace;
+  p.vz = (dz / range) * pace;
+  p.vy = 0;
+  p.x += p.vx * dt;
+  p.z += p.vz * dt;
+  // Chest deep in the surf at worst.
+  p.y = Math.max(-1, groundHeight(p.x, p.z));
 }
 export function stepFlak(
   s: FlakState,
@@ -482,11 +780,11 @@ export function stepFlak(
         s.events.push({ kind: 'ready', at: { ...PIVOT } });
       }
     }
-    while (s.next < RAIDS.length && s.time >= RAIDS[s.next]) {
-      const raid = raidOf(s.next);
+    while (s.next < SORTIES.length && s.time >= SORTIES[s.next].at) {
+      const raid = SORTIES[s.next].raid;
       if (raid !== s.raid) {
         // The crew patches the emplacement in the lull between raids.
-        if (s.raid) s.integrity = Math.min(100, s.integrity + 10);
+        if (s.raid) s.integrity = Math.min(100, s.integrity + REPAIR);
         s.raid = raid;
         s.events.push({ kind: 'raid', at: { ...PIVOT }, value: raid });
       }
@@ -495,13 +793,13 @@ export function stepFlak(
     if (firing) shoot(s);
     for (const p of s.planes) {
       p.age += dt;
-      p.x += p.vx * dt;
-      p.z += p.vz * dt;
       if (p.health <= 0) {
+        p.x += p.vx * dt;
+        p.z += p.vz * dt;
         p.falling += dt;
         p.y -= (8 + p.falling * GRAVITY) * dt;
         if (p.y <= 0) {
-          p.y = -999;
+          p.y = GONE;
           s.events.push({
             kind: 'crash',
             at: { x: p.x, y: 0, z: p.z },
@@ -510,39 +808,17 @@ export function stepFlak(
         }
         continue;
       }
-      if (p.kind === 'fighter') {
-        // Shallow attack dive, then climb out over the battery along the same heading.
-        const desired = p.x > -90 ? 24 : p.x > -400 ? -7 : 0;
-        p.vy += (desired - p.vy) * Math.min(1, dt * 2);
-        p.y += p.vy * dt;
-        const range = Math.hypot(p.x, p.z - 4);
-        p.dropClock -= dt;
-        if (p.payload && p.x < -90 && range < 390 && p.dropClock <= 0) {
-          const flight = Math.hypot(range, p.y) / 440;
-          // A short beaten zone sweeps toward the emplacement; some rounds miss.
-          const offset = (p.payload - 6) * 2.2;
-          const dx = offset - p.x,
-            dz = 4 + Math.sin(p.payload * 2.4) * 8 - p.z;
-          const dy = -p.y + 0.5 * GRAVITY * flight * flight;
-          const length = Math.hypot(dx, dy, dz);
-          const at = { x: p.x, y: p.y - 0.8, z: p.z };
-          s.enemyRounds.push({
-            ...at,
-            id: ++s.serial,
-            vx: (dx / length) * 440,
-            vy: (dy / length) * 440,
-            vz: (dz / length) * 440,
-            age: 0,
-          });
-          s.events.push({ kind: 'strafe', at });
-          p.payload--;
-          p.dropClock = 0.13;
-        }
+      if (p.kind === 'fighter') flyFighter(s, p, dt);
+      else {
+        p.x += p.vx * dt;
+        p.z += p.vz * dt;
       }
       if (
         p.kind === 'bomber' &&
         p.payload &&
-        p.z + p.vz * Math.sqrt((2 * (p.y - 1)) / GRAVITY) >= 4
+        // Released so the bomb lands abeam of the battery on this bomber's lane.
+        alongTrack(p) + CRUISE.bomber * Math.sqrt((2 * (p.y - 1)) / GRAVITY) >=
+          0
       ) {
         const at = { x: p.x, y: p.y - 1, z: p.z };
         s.bombs.push({
@@ -556,7 +832,9 @@ export function stepFlak(
         s.events.push({ kind: 'bombdrop', at });
         p.payload = 0;
       }
-      if (p.kind === 'transport' && p.payload && Math.abs(p.x) < 150) {
+      // Transports are already over their drop run when they come into view, so
+      // some of each stick is always in the air before the guns can stop it.
+      if (p.kind === 'transport' && p.payload) {
         p.dropClock -= dt;
         if (p.dropClock <= 0) {
           s.troops.push({
@@ -566,56 +844,33 @@ export function stepFlak(
             z: p.z,
             age: 0,
             health: 1,
+            vx: WIND.x,
             vy: 0,
+            vz: WIND.z,
+            state: 'air',
+            ground: 0,
           });
           p.payload--;
-          p.dropClock = 1.1;
+          p.dropClock = JUMP_INTERVAL;
         }
       }
-      if (Math.abs(p.x) > 850 || p.z > 260) {
-        if (p.kind === 'transport') {
-          s.integrity -= 3;
-          s.escaped++;
-          s.events.push({
-            kind: 'escape',
-            at: { x: p.x, y: p.y, z: p.z },
-            target: p.kind,
-            value: 3,
-          });
-        }
-        p.y = -999;
+      if (
+        Math.hypot(p.x - BATTERY.x, p.z - BATTERY.z) > 1000 ||
+        (alongTrack(p) > 420 && p.mode !== 'dive')
+      ) {
+        // Aircraft that get past are counted, but the harm they did is already done.
+        if (p.kind !== 'fighter') s.escaped++;
+        p.y = GONE;
       }
     }
-    for (const p of s.troops) {
-      p.age += dt;
-      p.vy =
-        p.health <= 0
-          ? p.vy - GRAVITY * dt
-          : p.age < 0.65
-            ? p.vy - GRAVITY * dt
-            : -5.8;
-      p.y += p.vy * dt;
-      p.x += dt * (p.health > 0 ? 2.8 : 1);
-      p.z += dt * (p.health > 0 ? 6 : 2);
-      if (p.y <= 0 && p.health > 0) {
-        s.integrity -= 6;
-        s.landed++;
-        p.health = 0;
-        p.y = -999;
-        s.events.push({
-          kind: 'landing',
-          at: { x: p.x, y: 0, z: p.z },
-          value: 6,
-        });
-      }
-    }
+    for (const p of s.troops) flyTrooper(s, p, dt);
     for (const b of s.bombs) {
       b.x += b.vx * dt;
       b.z += b.vz * dt;
       b.y += b.vy * dt - 0.5 * GRAVITY * dt * dt;
       b.vy -= GRAVITY * dt;
       if (b.y <= 0 && b.age !== -1) {
-        const distance = Math.hypot(b.x, b.z - 4);
+        const distance = Math.hypot(b.x - BATTERY.x, b.z - BATTERY.z);
         const damage = Math.max(0, 24 - distance * 0.5);
         s.integrity -= damage;
         s.events.push({
@@ -633,12 +888,12 @@ export function stepFlak(
       r.y += r.vy * dt - 0.5 * GRAVITY * dt * dt;
       r.vy -= GRAVITY * dt;
       if (r.y <= 0) {
-        const near = Math.hypot(r.x, r.z - 4) < 10;
-        if (near) s.integrity -= 2.5;
+        const near = Math.hypot(r.x - BATTERY.x, r.z - BATTERY.z) < 10;
+        if (near) s.integrity -= STRAFE_DAMAGE;
         s.events.push({
           kind: 'strike',
           at: { x: r.x, y: 0, z: r.z },
-          value: near ? 2.5 : 0,
+          value: near ? STRAFE_DAMAGE : 0,
         });
         r.age = 99;
       }
@@ -664,18 +919,30 @@ export function stepFlak(
             target = p.kind;
           }
         }
+      const extra = s.fuse - FUSE;
       for (const p of s.troops)
-        if (p.health > 0) {
-          const open = p.age > 0.65;
-          const t = sphereishHit(
-            _old,
-            r,
-            p.x,
-            p.y + (open ? 3.4 * TROOPER_SCALE : 0),
-            p.z,
-            (open ? 3.8 * TROOPER_SCALE : 1.6) + s.fuse - FUSE,
-            (open ? 4.4 * TROOPER_SCALE : 2) + s.fuse - FUSE,
-          );
+        if (p.health > 0 && p.state !== 'spent') {
+          const open = p.state === 'air' && p.age > 0.65;
+          const t =
+            p.state === 'ground'
+              ? sphereishHit(
+                  _old,
+                  r,
+                  p.x,
+                  p.y + 1.4,
+                  p.z,
+                  2 + extra,
+                  2.2 + extra,
+                )
+              : sphereishHit(
+                  _old,
+                  r,
+                  p.x,
+                  p.y + (open ? 3.4 * TROOPER_SCALE : 0),
+                  p.z,
+                  (open ? 3.8 * TROOPER_SCALE : 1.6) + extra,
+                  (open ? 4.4 * TROOPER_SCALE : 2) + extra,
+                );
           if (t !== null && t < nearest) {
             nearest = t;
             victim = p;
@@ -690,8 +957,8 @@ export function stepFlak(
             b.x,
             b.y,
             b.z,
-            3.2 + s.fuse,
-            3.2 + s.fuse,
+            BOMB_RADIUS + s.fuse,
+            BOMB_RADIUS + s.fuse,
           );
           if (t !== null && t < nearest) {
             nearest = t;
@@ -733,9 +1000,35 @@ export function stepFlak(
           }
         } else if (struck.health === 0) {
           s.stopped++;
+          if (struck.state === 'ground') struck.y = GONE;
           award(s, 'chute', 'trooper', at);
         }
         continue;
+      }
+      // Low shots end on the beach, the dunes or the sea, and a shell bursting
+      // on the ground cuts down any landed troops beside it.
+      if (r.y < 24 && r.age > 0.04) {
+        const ground = groundHeight(r.x, r.z);
+        if (r.y <= Math.max(0, ground)) {
+          const at = { x: r.x, y: Math.max(0, ground), z: r.z };
+          let felled = 0;
+          for (const p of s.troops)
+            if (
+              p.state === 'ground' &&
+              p.health > 0 &&
+              Math.hypot(p.x - at.x, p.y - at.y, p.z - at.z) < SPLASH + extra
+            ) {
+              p.health = 0;
+              p.y = GONE;
+              s.stopped++;
+              felled++;
+              award(s, 'chute', 'trooper', { x: p.x, y: at.y + 1, z: p.z });
+            }
+          if (felled) s.hits++;
+          s.events.push({ kind: 'ground', at, value: ground < 0 ? 1 : 0 });
+          r.age = 99;
+          continue;
+        }
       }
       // A shell that slips past an aircraft bursts at its closest approach, so
       // the gunner can read whether the lead was long or short.
@@ -768,17 +1061,18 @@ export function stepFlak(
         r.age = 99;
       }
     }
-    compactInPlace(s.planes, (p) => p.y > 0);
-    compactInPlace(s.troops, (p) => p.y > 0);
+    compactInPlace(s.planes, (p) => p.y > GONE);
+    compactInPlace(s.troops, (p) => p.y > GONE);
     compactInPlace(s.bombs, (p) => p.age !== -1);
     compactInPlace(s.enemyRounds, (r) => r.age < 3);
     compactInPlace(s.rounds, (r) => r.age < 3);
     s.integrity = clamp(s.integrity, 0, 100);
     if (!s.integrity) s.status = 'lost';
     else if (
-      s.next === RAIDS.length &&
+      s.next === SORTIES.length &&
       !s.planes.length &&
-      !s.troops.length &&
+      // Troops that have already made their attack no longer hold up the result.
+      s.troops.every((p) => p.state === 'spent') &&
       !s.bombs.length &&
       !s.enemyRounds.length
     )
