@@ -383,9 +383,13 @@ export default function FlakGame({
             <div>
               <small>RAID {hud.wave} / 3</small>
               <strong>
-                {hud.reload > 0 ? 'Changing magazines' : `${hud.magazine} / 80`}
+                {hud.reload > 0
+                  ? touch
+                    ? `Reload ${hud.reload.toFixed(1)}s`
+                    : 'Changing magazines'
+                  : `${hud.magazine} / 80`}
               </strong>
-              <span>
+              <span hidden={touch && hud.reload > 0}>
                 {hud.reload > 0
                   ? `${hud.reload.toFixed(1)} s`
                   : '20 mm · four barrels'}

@@ -8,15 +8,15 @@ import {
   type TouchAxis,
 } from '@/lib/touch-input';
 
-export function useTouchLayout() {
+export function useTouchLayout(query = TOUCH_LAYOUT_QUERY) {
   const [touch, setTouch] = useState(false);
   useEffect(() => {
-    const media = window.matchMedia(TOUCH_LAYOUT_QUERY);
+    const media = window.matchMedia(query);
     const update = () => setTouch(media.matches);
     update();
     media.addEventListener('change', update);
     return () => media.removeEventListener('change', update);
-  }, []);
+  }, [query]);
   return touch;
 }
 
@@ -28,6 +28,7 @@ export function TouchControls({
   onFire,
   fireLabel,
   fireDetail,
+  fireDisabled = false,
   hot,
   children,
 }: {
@@ -38,6 +39,7 @@ export function TouchControls({
   onFire: (held: boolean) => void;
   fireLabel: string;
   fireDetail: string;
+  fireDisabled?: boolean;
   hot?: boolean;
   children: ReactNode;
 }) {
@@ -119,7 +121,8 @@ export function TouchControls({
       <div className="touch-readouts">{children}</div>
       <button
         className={`touch-fire ${firing ? 'pressed' : ''} ${hot ? 'hot' : ''}`}
-        aria-label="Hold to fire"
+        disabled={fireDisabled}
+        aria-label={fireDisabled ? fireLabel : 'Hold to fire'}
         onContextMenu={(e) => e.preventDefault()}
         onPointerDown={(e) => {
           if (fireId.current !== null || e.button !== 0) return;

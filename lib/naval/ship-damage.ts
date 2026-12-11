@@ -37,7 +37,12 @@ export class ShipDamageVisuals {
     vertexShader: `varying vec2 vUv;
       #include <common>
       #include <fog_pars_vertex>
-      void main(){vUv=uv;vec4 mvPosition=modelViewMatrix*vec4(position,1.);gl_Position=projectionMatrix*mvPosition;#include <fog_vertex>}`,
+      void main(){
+        vUv=uv;
+        vec4 mvPosition=modelViewMatrix*vec4(position,1.);
+        gl_Position=projectionMatrix*mvPosition;
+        #include <fog_vertex>
+      }`,
     fragmentShader: `varying vec2 vUv;
       #include <common>
       #include <fog_pars_fragment>

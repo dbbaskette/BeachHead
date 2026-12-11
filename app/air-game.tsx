@@ -557,14 +557,18 @@ export default function AirGame({
           {touch ? (
             <>
               <TouchControls
+                key={hud.phase}
                 aimLabel="Fly"
                 aimAriaLabel="Flight control pad"
                 onAim={(axis) => {
                   controls.current.pad = { x: axis.x, y: -axis.y };
                 }}
                 onFire={(held) => controls.current.fire('touch', held)}
-                fireLabel={hud.hot ? 'Cooling' : 'Strafe'}
-                fireDetail="Hold to fire"
+                fireDisabled={!attack}
+                fireLabel={
+                  !attack ? 'Guns safe' : hud.hot ? 'Cooling' : 'Strafe'
+                }
+                fireDetail={attack ? 'Hold to fire' : 'Flight only'}
                 hot={hud.hot}
               >
                 <span>

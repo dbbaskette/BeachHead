@@ -233,7 +233,7 @@ export function coastalMaterial(
       shoreAxis === 'z'
         ? `${shoreOffset.toFixed(1)} + sin(p.x * 0.015) * 6.0`
         : `${shoreOffset.toFixed(1)} + sin(p.y * 0.0025) * 24.0 + sin(p.y * 0.009) * 6.0`;
-    const inlandExpr = shoreAxis === 'z' ? 'p.z - shore' : 'p.x - shore';
+    const inlandExpr = shoreAxis === 'z' ? 'p.y - shore' : 'p.x - shore';
     const roadExpr = hasRoad
       ? `1.0 - smoothstep(4.0, 8.0, abs(inland - (${roadOffset.toFixed(1)} + sin(p.y * 0.002) * 35.0)))`
       : '0.0';

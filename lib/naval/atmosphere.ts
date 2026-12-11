@@ -252,7 +252,14 @@ export class CoastalAtmosphere {
       vertexShader: `attribute float aPhase;attribute float aDensity;varying vec2 vUv;varying float vPhase;varying float vDensity;
         #include <common>
         #include <fog_pars_vertex>
-        void main(){vUv=uv;vPhase=aPhase;vDensity=aDensity;vec4 mvPosition=modelViewMatrix*instanceMatrix*vec4(position,1.);gl_Position=projectionMatrix*mvPosition;#include <fog_vertex>}`,
+        void main(){
+          vUv=uv;
+          vPhase=aPhase;
+          vDensity=aDensity;
+          vec4 mvPosition=modelViewMatrix*instanceMatrix*vec4(position,1.);
+          gl_Position=projectionMatrix*mvPosition;
+          #include <fog_vertex>
+        }`,
       fragmentShader: `varying vec2 vUv;varying float vPhase;varying float vDensity;uniform float time;uniform float density;
         #include <common>
         #include <fog_pars_fragment>
