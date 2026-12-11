@@ -1,7 +1,9 @@
 export type Vec = { x: number; y: number; z: number };
+export type AircraftKind = 'bomber' | 'transport' | 'fighter';
+export type TargetKind = AircraftKind | 'trooper' | 'bomb';
 export type Aircraft = Vec & {
   id: number;
-  kind: 'bomber' | 'transport' | 'fighter';
+  kind: AircraftKind;
   vx: number;
   vy: number;
   vz: number;
@@ -26,8 +28,31 @@ export type Round = Vec & {
   age: number;
 };
 export type FlakEvent = {
-  kind: 'shot' | 'hit' | 'burst' | 'crash' | 'damage' | 'strafe' | 'strike';
+  kind:
+    | 'shot'
+    | 'hit'
+    | 'burst'
+    | 'down'
+    | 'chute'
+    | 'crash'
+    | 'bombdrop'
+    | 'bombkill'
+    | 'blast'
+    | 'landing'
+    | 'escape'
+    | 'strafe'
+    | 'strike'
+    | 'reload'
+    | 'ready'
+    | 'dry'
+    | 'raid';
   at: Vec;
+  /** What was struck or destroyed, when the event has a victim. */
+  target?: TargetKind;
+  /** Score awarded by this event. */
+  points?: number;
+  /** Event magnitude: streak length, battery damage or raid number. */
+  value?: number;
 };
 export type FlakState = {
   status: 'ready' | 'playing' | 'paused' | 'won' | 'lost';
@@ -35,12 +60,25 @@ export type FlakState = {
   yaw: number;
   pitch: number;
   integrity: number;
+  /** Shell fuse allowance in metres; thumbs get a wider one than a mouse. */
+  fuse: number;
   magazine: number;
   reload: number;
   cooldown: number;
+  dryClock: number;
   fired: number;
+  hits: number;
   downed: number;
   stopped: number;
+  bombsStopped: number;
+  landed: number;
+  escaped: number;
+  kills: Record<AircraftKind, number>;
+  score: number;
+  streak: number;
+  bestStreak: number;
+  streakClock: number;
+  raid: number;
   next: number;
   serial: number;
   planes: Aircraft[];
@@ -53,27 +91,95 @@ export type FlakState = {
 export const RAIDS = [
   0, 3.5, 9, 15, 20, 34, 37, 42, 47, 53, 64, 67, 72, 77, 82, 87, 92,
 ];
+/** Index of the first aircraft in each of the three raids. */
+export const RAID_STARTS = [0, 5, 10];
 export const SPEED = 820;
 export const GRAVITY = 9.81;
-export const EYE = { x: 0, y: 6.1, z: 6.5 };
-export function eyePosition(s: Pick<FlakState, 'yaw'>): Vec {
-  return { x: -Math.sin(s.yaw) * 2.5, y: EYE.y, z: 4 + Math.cos(s.yaw) * 2.5 };
-}
+export const MAGAZINE = 80;
+export const RELOAD = 2.6;
+/** Range at which the four bores and the sight line meet. */
+export const ZERO = 600;
+/** Aircraft are drawn and collided larger than life so they read at range. */
+export const PLANE_SCALE = 1.6;
+export const TROOPER_SCALE = 1.6;
+/** Time-fused 20 mm shells are forgiving: a close pass counts as a hit. */
+export const FUSE = 1.3;
+/** Wider allowance for touch aiming. */
+export const TOUCH_FUSE = 2.6;
+/** A shell that passes within this distance bursts beside the aircraft. */
+export const NEAR_MISS = 30;
+/** Trunnion axis of the mount; the cradle elevates about it. */
+export const PIVOT = { x: 0, y: 6.3, z: 4 };
+/** The gunner's eye rides the cradle: above the breeches and behind the trunnion. */
+export const EYE_UP = 0.92;
+export const EYE_BACK = 1.9;
+export const MIN_PITCH = 0.04;
+export const MAX_PITCH = 1.25;
+/** Bore positions on the cradle (right, up) in firing order; the upper pair sits wider. */
+export const BARRELS: readonly (readonly [number, number])[] = [
+  [-0.24, -0.08],
+  [0.52, 0.2],
+  [0.24, -0.08],
+  [-0.52, 0.2],
+];
+export const BARREL_LENGTH = 3.02;
+export const SCORE: Record<TargetKind, number> = {
+  fighter: 300,
+  bomber: 250,
+  transport: 200,
+  bomb: 150,
+  trooper: 75,
+};
 export const clamp = (n: number, lo: number, hi: number) =>
   Math.max(lo, Math.min(hi, n));
-export function createFlak(): FlakState {
+/** Cradle-space offset (right, up, forward) to world space. */
+export function cradlePoint(
+  s: Pick<FlakState, 'yaw' | 'pitch'>,
+  right: number,
+  up: number,
+  forward: number,
+  out: Vec = { x: 0, y: 0, z: 0 },
+): Vec {
+  const sy = Math.sin(s.yaw),
+    cy = Math.cos(s.yaw),
+    sp = Math.sin(s.pitch),
+    cp = Math.cos(s.pitch);
+  out.x = PIVOT.x + cy * right - sy * sp * up + sy * cp * forward;
+  out.y = PIVOT.y + cp * up + sp * forward;
+  out.z = PIVOT.z + sy * right + cy * sp * up - cy * cp * forward;
+  return out;
+}
+export function eyePosition(
+  s: Pick<FlakState, 'yaw' | 'pitch'>,
+  out: Vec = { x: 0, y: 0, z: 0 },
+): Vec {
+  return cradlePoint(s, 0, EYE_UP, -EYE_BACK, out);
+}
+export function createFlak(fuse = FUSE): FlakState {
   return {
     status: 'ready',
     time: 0,
-    yaw: -0.75,
-    pitch: 0.3,
+    yaw: -0.82,
+    pitch: 0.27,
     integrity: 100,
-    magazine: 80,
+    fuse,
+    magazine: MAGAZINE,
     reload: 0,
     cooldown: 0,
+    dryClock: 0,
     fired: 0,
+    hits: 0,
     downed: 0,
     stopped: 0,
+    bombsStopped: 0,
+    landed: 0,
+    escaped: 0,
+    kills: { bomber: 0, transport: 0, fighter: 0 },
+    score: 0,
+    streak: 0,
+    bestStreak: 0,
+    streakClock: 0,
+    raid: 0,
     next: 0,
     serial: 0,
     planes: [],
@@ -86,34 +192,63 @@ export function createFlak(): FlakState {
 }
 export function aimFlak(s: FlakState, yaw: number, pitch: number) {
   s.yaw = Math.atan2(Math.sin(s.yaw + yaw), Math.cos(s.yaw + yaw));
-  s.pitch = clamp(s.pitch + pitch, 0.04, 1.43);
+  s.pitch = clamp(s.pitch + pitch, MIN_PITCH, MAX_PITCH);
 }
-export function aimDirection(s: Pick<FlakState, 'yaw' | 'pitch'>): Vec {
-  return {
-    x: Math.sin(s.yaw) * Math.cos(s.pitch),
-    y: Math.sin(s.pitch),
-    z: -Math.cos(s.yaw) * Math.cos(s.pitch),
-  };
+export function aimDirection(
+  s: Pick<FlakState, 'yaw' | 'pitch'>,
+  out: Vec = { x: 0, y: 0, z: 0 },
+): Vec {
+  out.x = Math.sin(s.yaw) * Math.cos(s.pitch);
+  out.y = Math.sin(s.pitch);
+  out.z = -Math.cos(s.yaw) * Math.cos(s.pitch);
+  return out;
 }
-export function muzzle(s: FlakState): Vec {
-  const side = s.fired % 2 ? 0.46 : -0.46;
-  const height = Math.floor(s.fired / 2) % 2 ? 0.4 : 0;
-  const forward = 3.105 * Math.cos(s.pitch) - height * Math.sin(s.pitch);
-  return {
-    x: Math.sin(s.yaw) * forward + Math.cos(s.yaw) * side,
-    y: 5.9 + height * Math.cos(s.pitch) + 3.105 * Math.sin(s.pitch),
-    z: 4 - Math.cos(s.yaw) * forward + Math.sin(s.yaw) * side,
-  };
+/** Which of the four barrels fires the given round: 0–3, alternating sides and rows. */
+export const barrelIndex = (fired: number) => fired % 4;
+export function muzzle(s: FlakState, out: Vec = { x: 0, y: 0, z: 0 }): Vec {
+  const [side, height] = BARRELS[barrelIndex(s.fired)];
+  return cradlePoint(s, side, height, BARREL_LENGTH, out);
 }
+/**
+ * Where the sight must point for a shell fired now to meet a target moving at a
+ * constant velocity, allowing for shell flight time and the gun's ballistic zero.
+ */
+export function leadPoint(
+  eye: Vec,
+  p: Vec & { vx: number; vy: number; vz: number },
+  out: Vec = { x: 0, y: 0, z: 0 },
+): Vec {
+  let t = Math.hypot(p.x - eye.x, p.y - eye.y, p.z - eye.z) / SPEED;
+  for (let n = 0; n < 5; n++)
+    t =
+      Math.hypot(
+        p.x + p.vx * t - eye.x,
+        p.y + p.vy * t - eye.y,
+        p.z + p.vz * t - eye.z,
+      ) / SPEED;
+  out.x = p.x + p.vx * t;
+  out.y = p.y + p.vy * t + 0.5 * GRAVITY * t * (t - ZERO / SPEED);
+  out.z = p.z + p.vz * t;
+  return out;
+}
+const _eye: Vec = { x: 0, y: 0, z: 0 };
+const _dir: Vec = { x: 0, y: 0, z: 0 };
 function shoot(s: FlakState) {
-  if (s.reload > 0 || s.cooldown > 1e-7) return;
+  if (s.cooldown > 1e-7) return;
+  if (s.reload > 0) {
+    if (s.dryClock <= 0) {
+      s.events.push({ kind: 'dry', at: muzzle(s) });
+      s.dryClock = 0.32;
+    }
+    return;
+  }
   const p = muzzle(s),
-    d = aimDirection(s);
-  // Converge the four bores at the sight's 600 m zero, including gravity drop.
-  const eye = eyePosition(s);
-  const dx = eye.x + d.x * 600 - p.x,
-    dy = eye.y + d.y * 600 + 0.5 * GRAVITY * (600 / SPEED) ** 2 - p.y,
-    dz = eye.z + d.z * 600 - p.z;
+    d = aimDirection(s, _dir);
+  // Converge the four bores at the sight's zero, including gravity drop.
+  const eye = eyePosition(s, _eye);
+  const dx = eye.x + d.x * ZERO - p.x,
+    dy = eye.y + d.y * ZERO + 0.5 * GRAVITY * (ZERO / SPEED) ** 2 - p.y,
+    dz = eye.z + d.z * ZERO - p.z;
   const length = Math.hypot(dx, dy, dz);
   s.rounds.push({
     ...p,
@@ -123,21 +258,32 @@ function shoot(s: FlakState) {
     vz: (dz / length) * SPEED,
     age: 0,
   });
-  s.events.push({ kind: 'shot', at: p });
+  s.events.push({ kind: 'shot', at: p, value: barrelIndex(s.fired) });
   s.fired++;
   s.magazine--;
   s.cooldown = 0.075;
-  if (!s.magazine) s.reload = 3.2;
+  if (!s.magazine) startReload(s);
 }
-export function spawnAircraft(s: FlakState, index: number) {
-  const kind = [0, 1, 4, 6, 9, 11, 14].includes(index)
+function startReload(s: FlakState) {
+  if (s.reload > 0 || s.magazine >= MAGAZINE) return;
+  s.reload = RELOAD;
+  s.events.push({ kind: 'reload', at: { ...PIVOT } });
+}
+export const raidOf = (index: number) =>
+  index >= RAID_STARTS[2] ? 3 : index >= RAID_STARTS[1] ? 2 : 1;
+export function aircraftKind(index: number): AircraftKind {
+  return [0, 1, 4, 6, 9, 11, 14].includes(index)
     ? 'transport'
     : [3, 7, 10, 13, 16].includes(index)
       ? 'fighter'
       : 'bomber';
+}
+export function spawnAircraft(s: FlakState, index: number) {
+  const kind = aircraftKind(index);
   // Every raid follows the same offshore-to-inland bearing. Transports use
-  // an offset drop corridor; attack aircraft pass over the battery.
-  const x = kind === 'transport' ? -360 : kind === 'fighter' ? -520 : -480;
+  // an offset drop corridor; attack aircraft pass over the battery. They
+  // appear far enough out that the gunner has time to find the range.
+  const x = kind === 'transport' ? -520 : kind === 'fighter' ? -760 : -700;
   const vx = kind === 'transport' ? 43 : kind === 'fighter' ? 82 : 44;
   s.planes.push({
     id: ++s.serial,
@@ -164,6 +310,7 @@ export function spawnAircraft(s: FlakState, index: number) {
 const _phFrom: Vec = { x: 0, y: 0, z: 0 };
 const _phTo: Vec = { x: 0, y: 0, z: 0 };
 const _phRadius: Vec = { x: 0, y: 0, z: 0 };
+const _old: Vec = { x: 0, y: 0, z: 0 };
 
 function compactInPlace<T>(items: T[], keep: (item: T) => boolean) {
   let write = 0;
@@ -211,7 +358,18 @@ export function ellipsoidHit(a: Vec, b: Vec, radius: Vec): number | null {
   const t = (-B - Math.sqrt(disc)) / (2 * A);
   return t >= 0 && t <= 1 ? t : null;
 }
-function planeHit(a: Vec, b: Vec, p: Aircraft, dt: number) {
+/** Fuselage and wing half-extents in metres, before scale and fuse allowance. */
+const BODY: Record<AircraftKind, [number, number, number]> = {
+  fighter: [0.9, 1, 5],
+  bomber: [1.6, 1.7, 8],
+  transport: [1.6, 1.7, 10],
+};
+const WING: Record<AircraftKind, [number, number, number]> = {
+  fighter: [5.6, 0.9, 2.2],
+  bomber: [10.5, 1, 2.4],
+  transport: [14.7, 1, 2.6],
+};
+function planeHit(a: Vec, b: Vec, p: Aircraft, dt: number, fuse: number) {
   const length = Math.hypot(p.vx, p.vz),
     fx = p.vx / length,
     fz = p.vz / length;
@@ -220,21 +378,91 @@ function planeHit(a: Vec, b: Vec, p: Aircraft, dt: number) {
     sinPitch = Math.sin(pitch);
   writePlaneLocal(_phFrom, a, p, fx, fz, cosPitch, sinPitch, dt);
   writePlaneLocal(_phTo, b, p, fx, fz, cosPitch, sinPitch, 0);
-  _phRadius.x = p.kind === 'fighter' ? 0.9 : 1.6;
-  _phRadius.y = p.kind === 'fighter' ? 1 : 1.7;
-  _phRadius.z = p.kind === 'fighter' ? 5 : p.kind === 'bomber' ? 8 : 10;
+  const body = BODY[p.kind],
+    wing = WING[p.kind];
+  _phRadius.x = body[0] * PLANE_SCALE + fuse;
+  _phRadius.y = body[1] * PLANE_SCALE + fuse;
+  _phRadius.z = body[2] * PLANE_SCALE + fuse;
   const fuselageHit = ellipsoidHit(_phFrom, _phTo, _phRadius);
-  _phRadius.x = p.kind === 'fighter' ? 5.6 : p.kind === 'bomber' ? 10.5 : 14.7;
-  _phRadius.y = 1.1;
-  _phRadius.z = 2.4;
+  _phRadius.x = wing[0] * PLANE_SCALE + fuse;
+  _phRadius.y = wing[1] * PLANE_SCALE + fuse;
+  _phRadius.z = wing[2] * PLANE_SCALE + fuse;
   const wingHit = ellipsoidHit(_phFrom, _phTo, _phRadius);
   if (fuselageHit === null) return wingHit;
   if (wingHit === null) return fuselageHit;
   return Math.min(fuselageHit, wingHit);
 }
-export function stepFlak(s: FlakState, seconds: number, firing = false) {
+/** Sphere test in the target's frame; `lift` raises the centre above the entity origin. */
+function sphereishHit(
+  a: Vec,
+  b: Vec,
+  cx: number,
+  cy: number,
+  cz: number,
+  rx: number,
+  ry: number,
+) {
+  _phFrom.x = a.x - cx;
+  _phFrom.y = a.y - cy;
+  _phFrom.z = a.z - cz;
+  _phTo.x = b.x - cx;
+  _phTo.y = b.y - cy;
+  _phTo.z = b.z - cz;
+  _phRadius.x = _phRadius.z = rx;
+  _phRadius.y = ry;
+  return ellipsoidHit(_phFrom, _phTo, _phRadius);
+}
+function award(
+  s: FlakState,
+  kind: 'down' | 'chute' | 'bombkill',
+  target: TargetKind,
+  at: Vec,
+) {
+  s.streak = s.streakClock > 0 ? s.streak + 1 : 1;
+  s.streakClock = 7;
+  s.bestStreak = Math.max(s.bestStreak, s.streak);
+  const points = Math.round(
+    SCORE[target] * Math.min(3, 1 + (s.streak - 1) * 0.25),
+  );
+  s.score += points;
+  s.events.push({ kind, at, target, points, value: s.streak });
+}
+export function accuracy(s: Pick<FlakState, 'fired' | 'hits'>) {
+  return s.fired ? Math.min(1, s.hits / s.fired) : 0;
+}
+/** End-of-battle tally: what the battery saved is worth as much as what it shot down. */
+export function flakSummary(s: FlakState) {
+  const won = s.status === 'won';
+  const hitRate = accuracy(s);
+  const integrityBonus = won ? Math.round(s.integrity) * 20 : 0;
+  const accuracyBonus = Math.round(hitRate * 1500);
+  const total = s.score + integrityBonus + accuracyBonus;
+  const stars = !won
+    ? 0
+    : s.integrity >= 80 && s.downed >= RAIDS.length - 2
+      ? 3
+      : s.integrity >= 50
+        ? 2
+        : 1;
+  return {
+    won,
+    score: s.score,
+    integrityBonus,
+    accuracyBonus,
+    total,
+    stars,
+    accuracy: hitRate,
+  };
+}
+export function stepFlak(
+  s: FlakState,
+  seconds: number,
+  firing = false,
+  reload = false,
+) {
   s.events = [];
   if (s.status !== 'playing') return;
+  if (reload) startReload(s);
   // Bounded substeps preserve fire rate and ballistic collisions through slow frames.
   let remaining = clamp(seconds, 0, 0.15);
   while (remaining > 1e-7 && s.status === 'playing') {
@@ -242,12 +470,28 @@ export function stepFlak(s: FlakState, seconds: number, firing = false) {
     remaining -= dt;
     s.time += dt;
     s.cooldown = Math.max(0, s.cooldown - dt);
+    s.dryClock = Math.max(0, s.dryClock - dt);
+    if (s.streakClock > 0) {
+      s.streakClock = Math.max(0, s.streakClock - dt);
+      if (!s.streakClock) s.streak = 0;
+    }
     if (s.reload > 0) {
       s.reload = Math.max(0, s.reload - dt);
-      if (!s.reload) s.magazine = 80;
+      if (!s.reload) {
+        s.magazine = MAGAZINE;
+        s.events.push({ kind: 'ready', at: { ...PIVOT } });
+      }
     }
-    while (s.next < RAIDS.length && s.time >= RAIDS[s.next])
+    while (s.next < RAIDS.length && s.time >= RAIDS[s.next]) {
+      const raid = raidOf(s.next);
+      if (raid !== s.raid) {
+        // The crew patches the emplacement in the lull between raids.
+        if (s.raid) s.integrity = Math.min(100, s.integrity + 10);
+        s.raid = raid;
+        s.events.push({ kind: 'raid', at: { ...PIVOT }, value: raid });
+      }
       spawnAircraft(s, s.next++);
+    }
     if (firing) shoot(s);
     for (const p of s.planes) {
       p.age += dt;
@@ -258,7 +502,11 @@ export function stepFlak(s: FlakState, seconds: number, firing = false) {
         p.y -= (8 + p.falling * GRAVITY) * dt;
         if (p.y <= 0) {
           p.y = -999;
-          s.events.push({ kind: 'crash', at: { x: p.x, y: 0, z: p.z } });
+          s.events.push({
+            kind: 'crash',
+            at: { x: p.x, y: 0, z: p.z },
+            target: p.kind,
+          });
         }
         continue;
       }
@@ -296,16 +544,16 @@ export function stepFlak(s: FlakState, seconds: number, firing = false) {
         p.payload &&
         p.z + p.vz * Math.sqrt((2 * (p.y - 1)) / GRAVITY) >= 4
       ) {
+        const at = { x: p.x, y: p.y - 1, z: p.z };
         s.bombs.push({
+          ...at,
           id: ++s.serial,
-          x: p.x,
-          y: p.y - 1,
-          z: p.z,
           vx: p.vx,
           vy: 0,
           vz: p.vz,
           age: 0,
         });
+        s.events.push({ kind: 'bombdrop', at });
         p.payload = 0;
       }
       if (p.kind === 'transport' && p.payload && Math.abs(p.x) < 150) {
@@ -325,7 +573,16 @@ export function stepFlak(s: FlakState, seconds: number, firing = false) {
         }
       }
       if (Math.abs(p.x) > 850 || p.z > 260) {
-        s.integrity -= p.kind === 'transport' ? 4 : 0;
+        if (p.kind === 'transport') {
+          s.integrity -= 3;
+          s.escaped++;
+          s.events.push({
+            kind: 'escape',
+            at: { x: p.x, y: p.y, z: p.z },
+            target: p.kind,
+            value: 3,
+          });
+        }
         p.y = -999;
       }
     }
@@ -341,10 +598,15 @@ export function stepFlak(s: FlakState, seconds: number, firing = false) {
       p.x += dt * (p.health > 0 ? 2.8 : 1);
       p.z += dt * (p.health > 0 ? 6 : 2);
       if (p.y <= 0 && p.health > 0) {
-        s.integrity -= 7;
+        s.integrity -= 6;
+        s.landed++;
         p.health = 0;
         p.y = -999;
-        s.events.push({ kind: 'damage', at: { x: p.x, y: 0, z: p.z } });
+        s.events.push({
+          kind: 'landing',
+          at: { x: p.x, y: 0, z: p.z },
+          value: 6,
+        });
       }
     }
     for (const b of s.bombs) {
@@ -354,8 +616,13 @@ export function stepFlak(s: FlakState, seconds: number, firing = false) {
       b.vy -= GRAVITY * dt;
       if (b.y <= 0 && b.age !== -1) {
         const distance = Math.hypot(b.x, b.z - 4);
-        s.integrity -= Math.max(0, 26 - distance * 0.5);
-        s.events.push({ kind: 'damage', at: { x: b.x, y: 0, z: b.z } });
+        const damage = Math.max(0, 24 - distance * 0.5);
+        s.integrity -= damage;
+        s.events.push({
+          kind: 'blast',
+          at: { x: b.x, y: 0, z: b.z },
+          value: damage,
+        });
         b.age = -1;
       }
     }
@@ -366,61 +633,137 @@ export function stepFlak(s: FlakState, seconds: number, firing = false) {
       r.y += r.vy * dt - 0.5 * GRAVITY * dt * dt;
       r.vy -= GRAVITY * dt;
       if (r.y <= 0) {
-        if (Math.hypot(r.x, r.z - 4) < 10) s.integrity -= 2.5;
-        s.events.push({ kind: 'strike', at: { x: r.x, y: 0, z: r.z } });
+        const near = Math.hypot(r.x, r.z - 4) < 10;
+        if (near) s.integrity -= 2.5;
+        s.events.push({
+          kind: 'strike',
+          at: { x: r.x, y: 0, z: r.z },
+          value: near ? 2.5 : 0,
+        });
         r.age = 99;
       }
     }
     for (const r of s.rounds) {
-      const old = { x: r.x, y: r.y, z: r.z };
+      _old.x = r.x;
+      _old.y = r.y;
+      _old.z = r.z;
       r.age += dt;
       r.x += r.vx * dt;
       r.z += r.vz * dt;
       r.y += r.vy * dt - 0.5 * GRAVITY * dt * dt;
       r.vy -= GRAVITY * dt;
       let nearest = 2;
-      let victim: Aircraft | Trooper | null = null;
+      let victim: Aircraft | Trooper | Round | null = null;
+      let target: TargetKind = 'bomber';
       for (const p of s.planes)
         if (p.health > 0) {
-          const t = planeHit(old, r, p, dt);
+          const t = planeHit(_old, r, p, dt, s.fuse);
           if (t !== null && t < nearest) {
             nearest = t;
             victim = p;
+            target = p.kind;
           }
         }
       for (const p of s.troops)
         if (p.health > 0) {
-          const center = { x: p.x, y: p.y + (p.age > 0.65 ? 3 : 0), z: p.z };
-          const t = ellipsoidHit(
-            { x: old.x - center.x, y: old.y - center.y, z: old.z - center.z },
-            { x: r.x - center.x, y: r.y - center.y, z: r.z - center.z },
-            p.age > 0.65
-              ? { x: 3.8, y: 4, z: 3.8 }
-              : { x: 0.7, y: 1.1, z: 0.7 },
+          const open = p.age > 0.65;
+          const t = sphereishHit(
+            _old,
+            r,
+            p.x,
+            p.y + (open ? 3.4 * TROOPER_SCALE : 0),
+            p.z,
+            (open ? 3.8 * TROOPER_SCALE : 1.6) + s.fuse - FUSE,
+            (open ? 4.4 * TROOPER_SCALE : 2) + s.fuse - FUSE,
           );
           if (t !== null && t < nearest) {
             nearest = t;
             victim = p;
+            target = 'trooper';
+          }
+        }
+      for (const b of s.bombs)
+        if (b.age !== -1) {
+          const t = sphereishHit(
+            _old,
+            r,
+            b.x,
+            b.y,
+            b.z,
+            3.2 + s.fuse,
+            3.2 + s.fuse,
+          );
+          if (t !== null && t < nearest) {
+            nearest = t;
+            victim = b;
+            target = 'bomb';
           }
         }
       if (victim) {
         const at = {
-          x: old.x + (r.x - old.x) * nearest,
-          y: old.y + (r.y - old.y) * nearest,
-          z: old.z + (r.z - old.z) * nearest,
+          x: _old.x + (r.x - _old.x) * nearest,
+          y: _old.y + (r.y - _old.y) * nearest,
+          z: _old.z + (r.z - _old.z) * nearest,
         };
-        victim.health--;
         r.age = 99;
-        s.events.push({ kind: 'hit', at });
-        if ('kind' in victim) {
-          victim.hit = {
-            x: at.x - victim.x,
-            y: at.y - victim.y,
-            z: at.z - victim.z,
+        s.hits++;
+        if (target === 'bomb') {
+          victim.age = -1;
+          s.bombsStopped++;
+          award(s, 'bombkill', 'bomb', at);
+          continue;
+        }
+        const struck = victim as Aircraft | Trooper;
+        struck.health--;
+        s.events.push({ kind: 'hit', at, target });
+        if ('kind' in struck) {
+          struck.hit = {
+            x: at.x - struck.x,
+            y: at.y - struck.y,
+            z: at.z - struck.z,
           };
-          if (victim.health === 0) s.downed++;
-        } else if (victim.health === 0) s.stopped++;
-      } else if (r.age > 2.2) {
+          if (struck.health === 0) {
+            s.downed++;
+            s.kills[struck.kind]++;
+            award(s, 'down', struck.kind, {
+              x: struck.x,
+              y: struck.y,
+              z: struck.z,
+            });
+          }
+        } else if (struck.health === 0) {
+          s.stopped++;
+          award(s, 'chute', 'trooper', at);
+        }
+        continue;
+      }
+      // A shell that slips past an aircraft bursts at its closest approach, so
+      // the gunner can read whether the lead was long or short.
+      let burst = r.age > 1.7;
+      if (!burst)
+        for (const p of s.planes) {
+          if (p.health <= 0) continue;
+          const sx = r.x - _old.x,
+            sy = r.y - _old.y,
+            sz = r.z - _old.z;
+          const tx = p.x - _old.x,
+            ty = p.y - _old.y,
+            tz = p.z - _old.z;
+          const along =
+            (tx * sx + ty * sy + tz * sz) / (sx * sx + sy * sy + sz * sz);
+          if (along < 0 || along >= 1) continue;
+          const cx = _old.x + sx * along,
+            cy = _old.y + sy * along,
+            cz = _old.z + sz * along;
+          if (Math.hypot(p.x - cx, p.y - cy, p.z - cz) < NEAR_MISS) {
+            r.x = cx;
+            r.y = cy;
+            r.z = cz;
+            burst = true;
+            break;
+          }
+        }
+      if (burst) {
         s.events.push({ kind: 'burst', at: { x: r.x, y: r.y, z: r.z } });
         r.age = 99;
       }

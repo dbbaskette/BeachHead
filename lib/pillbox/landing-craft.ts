@@ -269,8 +269,11 @@ export class LandingCraftRenderer {
       fragmentShader: `varying vec2 vUv;uniform float time;uniform float strength;
       void main(){float side=abs(vUv.x-.5)*2.;float tail=1.-vUv.y;
       float crest=.5+.5*sin(vUv.y*75.-time*8.+sin(vUv.x*29.)*2.);
-      float edge=exp(-pow((side-(.2+tail*.65))/.16,2.));
-      float alpha=edge*pow(1.-tail,1.7)*smoothstep(0.,.15,tail)*crest*strength;
+      // pow() of a negative base is undefined in GLSL: on some GPUs it returned NaN,
+      // which the bloom pass then spread over the whole frame.
+      float q=(side-(.2+tail*.65))/.16;
+      float edge=exp(-q*q);
+      float alpha=edge*pow(clamp(1.-tail,0.,1.),1.7)*smoothstep(0.,.15,tail)*crest*strength;
       gl_FragColor=vec4(.73,.82,.79,alpha);
       #include <tonemapping_fragment>
       #include <colorspace_fragment>

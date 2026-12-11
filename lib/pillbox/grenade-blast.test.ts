@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import * as THREE from 'three';
 import { GrenadeBlast } from './grenade-blast';
 import { createPillboxBattle, stepPillbox } from './simulation';
-import { GRENADE_FLIGHT, grenadeImpactPoint } from './types';
+import { GRENADE_DAMAGE, GRENADE_FLIGHT, grenadeImpactPoint } from './types';
 
 void test('grenade damage emits a visible impact at the same endpoint used by its arc', () => {
   const battle = createPillboxBattle();
@@ -17,7 +17,7 @@ void test('grenade damage emits a visible impact at the same endpoint used by it
     type: 'grenade-impact',
     ...grenadeImpactPoint(11),
   });
-  assert.equal(battle.health, 88);
+  assert.equal(battle.health, 100 - GRENADE_DAMAGE);
   assert.equal(battle.grenades.length, 0);
 });
 

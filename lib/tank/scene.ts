@@ -8,52 +8,46 @@ import {
   makeAlly,
 } from './art';
 import { consolidateTank as consolidate } from './art';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { makeSky } from '../naval/ocean';
 import {
   bakeCoastalEnvironment,
   snapDirectionalShadow,
 } from '../naval/daylight';
 import { createBloomComposer } from '../post-processing';
-import { BillboardPool } from '../vfx';
+import { BillboardPool, TracerPool } from '../vfx';
 import { TOUCH_LAYOUT_QUERY } from '../touch-input';
-import { type TankState, type TankEvent, tankMuzzle } from './simulation';
-import { SUPPLY } from './map';
-import { buildTerrain, terrainHeight } from './terrain';
+import {
+  type TankState,
+  type TankEvent,
+  tankMuzzle,
+  segmentBox,
+} from './simulation';
+import { SUPPLY, type Point } from './map';
+import { buildTerrain, roadDistance } from './terrain';
 import { collapsePose, stepFragment } from './impact';
+import { ParticleBuffer, scatter } from './particles';
+import { buildScenery, Flyover, PropField, SmokeColumns } from './scenery';
 
-const IGNORED_BURSTS = new Set(['repair', 'win', 'warning']);
-
-type SmokeParticle = {
-  x: number;
-  y: number;
-  z: number;
-  vx: number;
-  vy: number;
-  vz: number;
-  age: number;
-  life: number;
-  size: number;
-  tint: number;
-  spin: number;
-  seed: number;
+type Rgb = readonly [number, number, number];
+const rgb = (hex: number): Rgb => {
+  const c = new T.Color(hex);
+  return [c.r, c.g, c.b];
+};
+const TINT = {
+  dustRoad: rgb(0xd2cbb8),
+  dustEarth: rgb(0xa8926c),
+  masonry: rgb(0xb8ad97),
+  earth: rgb(0x6a5a43),
+  gun: rgb(0xc2bcad),
+  grey: rgb(0x85847c),
+  dark: rgb(0x47433c),
+  black: rgb(0x24211e),
+  leaf: rgb(0x6f8155),
+  wood: rgb(0x8a7150),
+  water: rgb(0xc9d2cc),
 };
 
-type FireParticle = {
-  x: number;
-  y: number;
-  z: number;
-  vx: number;
-  vy: number;
-  vz: number;
-  age: number;
-  life: number;
-  size: number;
-  spin: number;
-  seed: number;
-};
-
-type SolidParticle = {
+type Chip = {
   x: number;
   y: number;
   z: number;
@@ -67,30 +61,60 @@ type SolidParticle = {
   tint: number;
   spin: number;
 };
+type Burn = {
+  x: number;
+  y: number;
+  z: number;
+  scale: number;
+  until: number;
+  jetFrom: number;
+  jetUntil: number;
+};
+type Pending = {
+  time: number;
+  x: number;
+  y: number;
+  z: number;
+  scale: number;
+  /** Enemy tank whose turret this blast lifts, if any. */
+  tank: number;
+};
+type TankModel = ReturnType<typeof makeTank> & {
+  lastDist: number;
+  wrecked: boolean;
+  blown: boolean;
+};
 
-const MAX_SMOKE = 180;
-const MAX_FIRE = 96;
-const MAX_FRAGMENTS = 140;
+const MAX_FRAGMENTS = 160;
 const MAX_TRACK_MARKS = 900;
 const TRACK_FADE_WINDOW = 120;
+const MAX_SCARS = 72;
+const MAX_TRACERS = 96;
+const GLINTS = 12;
+const UP: Point = { x: 0, y: 1, z: 0 };
 
 export class TankScene {
   private renderer: T.WebGLRenderer;
   private scene = new T.Scene();
-  private camera = new T.PerspectiveCamera(58, 1, 0.12, 1800);
+  private camera = new T.PerspectiveCamera(60, 1, 0.12, 1800);
   private art = new TankArt();
   private sky = makeSky();
-  private player = makeTank(this.art);
-  private enemyTank = makeTank(this.art, true);
+  private player: TankModel;
+  private tanks = new Map<number, TankModel>();
   private covers = new Map<number, ReturnType<typeof makeCover>>();
   private enemies = new Map<number, ReturnType<typeof makeEnemy>>();
-  private smokeParticles: SmokeParticle[] = [];
-  private fireParticles: FireParticle[] = [];
-  private solidParticles: SolidParticle[] = [];
+  private smoke: ParticleBuffer;
+  private fire: ParticleBuffer;
   private smokePool: BillboardPool;
   private firePool: BillboardPool;
+  private tracers: TracerPool;
+  private columns: SmokeColumns;
+  private flyover: Flyover;
+  private props: PropField;
   private post?: ReturnType<typeof createBloomComposer>;
   private fragments: T.InstancedMesh;
+  private chips: Chip[] = [];
+  private chipHead = 0;
   private scars: T.InstancedMesh;
   private scarSerial = 0;
   private scarOwners = new Map<number, number>();
@@ -99,18 +123,31 @@ export class TankScene {
     number,
     'intact' | 'collapsing' | 'collapsed'
   >();
-  private lastPlayerTrackDist = NaN;
-  private lastEnemyTrackDist = NaN;
+  private burns: Burn[] = [];
+  private pending: Pending[] = [];
   private shells: T.InstancedMesh;
   private object = new T.Object3D();
   private color = new T.Color();
   private scratchZ = new T.Vector3(0, 0, 1);
   private scratchVec = new T.Vector3();
   private scratchEye = new T.Vector3();
+  private camA: Point = { x: 0, y: 0, z: 0 };
+  private camB: Point = { x: 0, y: 0, z: 0 };
+  private camHalf: Point = { x: 0, y: 0, z: 0 };
+  private camT = 1;
+  private portrait = false;
+  /** Screen height fraction where the gun line meets the view; the HUD reticle follows it. */
+  aimY = 0.5;
+  private glintData = new Float32Array(GLINTS * 5);
   private last = 0;
   private visualTime = 0;
-  private particleSerial = 0;
+  private seed = 1;
   private shake = 0;
+  private kick = 0;
+  private joltX = 0;
+  private joltZ = 0;
+  private hullRock = 0;
+  private lastSpeed = 0;
   private trackPhase = 0;
   private trackMarks: T.InstancedMesh;
   private markSerials = new Int32Array(MAX_TRACK_MARKS);
@@ -123,15 +160,21 @@ export class TankScene {
   private observer: ResizeObserver;
   private disposed = false;
   onResize?: () => void;
-  private smokeClock = 0;
+  /** Set when fighter-bombers begin a pass so the mission can add their engine note. */
+  onFlyover?: () => void;
+  private emitClock = 0;
+  private burnClock = 0;
+  private burnTick = 0;
   private river: T.Mesh;
   private riverUniforms = { uTime: { value: 0 } };
   private supply = new T.Group();
   private bridge = new T.Group();
   private allies: ReturnType<typeof makeAlly>[] = [];
-  private sun = new T.DirectionalLight('#ffe2b7', 3);
-  private flashLight = new T.PointLight('#ffbe66', 0, 32, 1.5);
+  private sun = new T.DirectionalLight('#ffe0b0', 3.2);
+  private flashLight = new T.PointLight('#ffbe66', 0, 38, 1.5);
+  private fireLight = new T.PointLight('#ff8a3a', 0, 30, 1.6);
   private env: T.WebGLRenderTarget;
+  private touch: boolean;
   private lost = (e: Event) => {
     e.preventDefault();
     this.onError('Graphics interrupted. Return to missions and try again.');
@@ -141,29 +184,33 @@ export class TankScene {
     s: TankState,
     private onError: (s: string) => void,
   ) {
-    const touch = matchMedia(TOUCH_LAYOUT_QUERY).matches;
+    const touch = (this.touch = matchMedia(TOUCH_LAYOUT_QUERY).matches);
     this.renderer = new T.WebGLRenderer({
       antialias: !touch,
       powerPreference: 'high-performance',
     });
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, touch ? 1 : 1.5));
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, touch ? 1.15 : 1.5));
     this.renderer.outputColorSpace = T.SRGBColorSpace;
     this.renderer.toneMapping = T.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.1;
+    this.renderer.toneMappingExposure = 1.12;
     this.renderer.shadowMap.enabled = !touch;
     this.renderer.shadowMap.type = T.PCFShadowMap;
     host.appendChild(this.renderer.domElement);
     this.renderer.domElement.addEventListener('webglcontextlost', this.lost);
     this.scene.background = new T.Color('#c4d1cd');
-    this.scene.fog = new T.FogExp2('#b9c5bd', 0.0032);
-    this.scene.add(this.sky, new T.HemisphereLight('#d5e4e0', '#77735b', 1.7));
+    this.scene.fog = new T.FogExp2('#bcc5b8', 0.0031);
+    this.scene.add(this.sky, new T.HemisphereLight('#d5e4e0', '#77735b', 1.55));
+    // A cool kicker from up the road lifts the hull and roof edges off the ground.
+    const rim = new T.DirectionalLight('#cfe0ff', 1.05);
+    rim.position.set(38, 46, -90);
+    this.scene.add(rim);
     this.sun.castShadow = !touch;
     this.sun.shadow.mapSize.set(2048, 2048);
     Object.assign(this.sun.shadow.camera, {
-      left: -52,
-      right: 52,
-      top: 52,
-      bottom: -52,
+      left: -56,
+      right: 56,
+      top: 56,
+      bottom: -56,
       near: 1,
       far: 420,
     });
@@ -171,11 +218,11 @@ export class TankScene {
     this.sun.shadow.normalBias = 0.035;
     this.sun.shadow.radius = 2;
     this.sun.shadow.camera.updateProjectionMatrix();
-    this.scene.add(this.sun, this.sun.target, this.flashLight);
+    this.scene.add(this.sun, this.sun.target, this.flashLight, this.fireLight);
     snapDirectionalShadow(this.sun, s.x, 0, s.z - 14, 200);
     this.env = bakeCoastalEnvironment(this.renderer, this.sky, '#5c5947', 1800);
     this.scene.environment = this.env.texture;
-    this.scene.environmentIntensity = 0.36;
+    this.scene.environmentIntensity = 0.42;
     buildTerrain(this.art, this.scene, s.cover, touch);
     const treadCanvas = document.createElement('canvas');
     treadCanvas.width = 64;
@@ -308,102 +355,22 @@ export class TankScene {
       this.covers.set(c.id, model);
       this.scene.add(model.root);
     }
-    const shadowBands = new Map<number, T.Group>();
-    const backdropBands = new Map<number, T.Group>();
-    const bandGroup = (map: Map<number, T.Group>, z: number) => {
-      const key = Math.floor((z + 400) / 70);
-      let group = map.get(key);
-      if (!group) {
-        group = new T.Group();
-        map.set(key, group);
-      }
-      return group;
-    };
-    const temps: T.BufferGeometry[] = [];
-    for (let i = 0; i < 48; i++) {
-      const x = i % 2 ? -85 - (i % 7) * 6 : 64 + (i % 6) * 9,
-        z = 15 - i * 8;
-      this.tree(bandGroup(backdropBands, z), x, z, 1 + (i % 3) * 0.2, temps);
-    }
-    for (let i = 0; i < 17; i++) {
-      const z = -18 - i * 15;
-      this.tree(bandGroup(shadowBands, z), -59, z, 0.6 + (i % 3) * 0.1, temps);
-    }
-    // Telegraph poles, roadside rubble, drainage and a hedged horizon.
-    for (let i = 0; i < 8; i++) {
-      const z = -20 - i * 39;
-      const band = bandGroup(shadowBands, z);
-      this.art.mesh(
-        band,
-        this.art.cylinder,
-        this.art.wood,
-        [11, 5, z],
-        [0.16, 10, 0.16],
-      );
-      this.art.soft(band, this.art.wood, [11, 9, z], [2.3, 0.15, 0.18]);
-    }
-    for (let i = 0; i < 7; i++) {
-      const z = -20 - i * 39;
-      const band = bandGroup(shadowBands, z - 19.5);
-      for (const x of [10.2, 11.8]) {
-        const curve = new T.CatmullRomCurve3([
-          new T.Vector3(x, 9, z),
-          new T.Vector3(x, 7.5, z - 19.5),
-          new T.Vector3(x, 9, z - 39),
-        ]);
-        const wireGeo = new T.TubeGeometry(curve, 10, 0.018, 3, false);
-        temps.push(wireGeo);
-        this.art.mesh(band, wireGeo, this.art.dark, [0, 0, 0], [1, 1, 1]);
-      }
-    }
-    for (const house of s.cover.filter(
-      (c) => c.kind === 'house' && Math.abs(c.x) < 40,
-    )) {
-      const side = Math.sign(house.x);
-      const band = bandGroup(shadowBands, house.z);
-      for (let j = 0; j < 14; j++) {
-        const z = house.z + (j / 14 - 0.5) * house.d;
-        this.art.soft(
-          band,
-          this.art.stone,
-          [side * 8.4, 0.01, z],
-          [0.35, 0.15, house.d / 14 - 0.07],
-        );
-      }
-    }
-    for (let i = 0; i < 100; i++) {
-      const x = (i % 2 ? 1 : -1) * (8 + (i % 7) * 0.65),
-        z = -20 - ((i * 19) % 270);
-      const b = this.art.soft(
-        bandGroup(shadowBands, z),
-        this.art.stone,
-        [x, 0.12, z],
-        [0.25 + (i % 3) * 0.15, 0.24, 0.45],
-      );
-      b.rotation.y = i;
-    }
-    for (const group of shadowBands.values()) {
-      consolidate(group, this.art);
-      this.scene.add(group);
-    }
-    for (const group of backdropBands.values()) {
-      consolidate(group, this.art);
-      group.traverse((o) => {
-        if (o instanceof T.Mesh) {
-          o.castShadow = false;
-          o.receiveShadow = true;
-        }
-      });
-      this.scene.add(group);
-    }
-    temps.forEach((g) => g.dispose());
+    buildScenery(this.art, this.scene, s.cover, touch);
+    this.props = new PropField(this.art, this.scene, s.props);
+    this.player = this.tankModel(false);
+    this.scene.add(this.player.root);
     for (const e of s.enemies) {
-      if (e.kind === 'tank') continue;
-      const model = makeEnemy(this.art, e.kind);
+      if (e.kind === 'tank') {
+        const model = this.tankModel(true);
+        this.tanks.set(e.id, model);
+        this.scene.add(model.root);
+        continue;
+      }
+      const model = makeEnemy(this.art, e.kind, e.y > 1.6);
       this.enemies.set(e.id, model);
-      this.scene.add(model.root);
+      model.perch.position.set(e.x, e.y - 0.8, e.z);
+      this.scene.add(model.root, model.perch);
     }
-    this.scene.add(this.player.root, this.enemyTank.root);
     for (let i = 0; i < 3; i++) {
       this.art.soft(
         this.supply,
@@ -418,6 +385,33 @@ export class TankScene {
         [0.8, 0.65, 0.02],
       );
     }
+    // Spare track, fuel and a marker pennant make the dump readable from the lane.
+    this.art.soft(
+      this.supply,
+      this.art.dark,
+      [2.9, 0.35, 0.2],
+      [0.5, 0.7, 1.6],
+    );
+    for (const x of [-2.9, -2.4])
+      this.art.soft(
+        this.supply,
+        this.art.olive,
+        [x, 0.35, 0.3],
+        [0.36, 0.7, 0.5],
+      );
+    this.art.mesh(
+      this.supply,
+      this.art.cylinder,
+      this.art.wood,
+      [-3.3, 2.4, -0.6],
+      [0.05, 4.8, 0.05],
+    );
+    this.art.block(
+      this.supply,
+      this.art.pale,
+      [-2.8, 4.4, -0.6],
+      [1, 0.6, 0.03],
+    );
     consolidate(this.supply, this.art);
     this.supply.position.set(SUPPLY.x, 0, SUPPLY.z);
     this.scene.add(this.supply);
@@ -427,16 +421,24 @@ export class TankScene {
       this.allies.push(ally);
       this.scene.add(ally.root);
     }
-    this.smokePool = new BillboardPool(this.scene, MAX_SMOKE, {
+    const smokeCap = touch ? 220 : 440,
+      fireCap = touch ? 110 : 220;
+    this.smoke = new ParticleBuffer(smokeCap, 'smoke');
+    this.fire = new ParticleBuffer(fireCap, 'fire');
+    this.columns = new SmokeColumns(this.scene, touch);
+    this.smokePool = new BillboardPool(this.scene, smokeCap, {
       blending: 'normal',
       kind: 'smoke',
       renderOrder: 4,
     });
-    this.firePool = new BillboardPool(this.scene, MAX_FIRE, {
+    this.firePool = new BillboardPool(this.scene, fireCap + GLINTS, {
       blending: 'additive',
       kind: 'fire',
       renderOrder: 5,
     });
+    this.tracers = new TracerPool(this.scene, MAX_TRACERS);
+    this.tracers.mesh.renderOrder = 6;
+    this.flyover = new Flyover(this.art, this.scene);
     const glow = new T.MeshBasicMaterial({
       color: new T.Color(2.4, 1.85, 0.75),
       toneMapped: false,
@@ -453,7 +455,23 @@ export class TankScene {
     this.fragments.receiveShadow = true;
     this.fragments.setColorAt(0, new T.Color(0xffffff));
     this.fragments.frustumCulled = false;
+    this.fragments.count = 0;
     this.fragments.instanceMatrix.setUsage(T.DynamicDrawUsage);
+    for (let i = 0; i < MAX_FRAGMENTS; i++)
+      this.chips.push({
+        x: 0,
+        y: 0,
+        z: 0,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        age: 1,
+        life: 0,
+        size: 0,
+        wood: false,
+        tint: 0,
+        spin: 0,
+      });
     const scarCanvas = document.createElement('canvas');
     scarCanvas.width = scarCanvas.height = 128;
     const scarContext = scarCanvas.getContext('2d')!;
@@ -491,16 +509,16 @@ export class TankScene {
     this.scars = new T.InstancedMesh(
       this.art.geo(new T.PlaneGeometry(1, 1)),
       scarMaterial,
-      72,
+      MAX_SCARS,
     );
     this.scars.count = 0;
     this.scars.frustumCulled = false;
     this.scene.add(this.shells, this.fragments, this.scars);
     if (!touch) {
       this.post = createBloomComposer(this.renderer, this.scene, this.camera, {
-        strength: 0.26,
-        radius: 0.4,
-        threshold: 1.15,
+        strength: 0.3,
+        radius: 0.45,
+        threshold: 1.1,
       });
     }
     this.observer = new ResizeObserver(() => this.resize());
@@ -508,81 +526,13 @@ export class TankScene {
     this.resize();
     this.render(s, false, true);
   }
-  private tree(
-    root: T.Group,
-    x: number,
-    z: number,
-    scale: number,
-    temps?: T.BufferGeometry[],
-  ) {
-    const a = this.art;
-    const elevation = terrainHeight(x, z);
-    const tree = new T.Group();
-    tree.position.y = elevation;
-    root.add(tree);
-    root = tree;
-    a.mesh(
-      root,
-      a.cylinder,
-      a.wood,
-      [x, 3 * scale, z],
-      [0.27 * scale, 6 * scale, 0.27 * scale],
-    );
-    const leafCards: T.BufferGeometry[] = [];
-    const cardMatrix = new T.Matrix4();
-    const cardQuat = new T.Quaternion();
-    const cardEuler = new T.Euler();
-    const cardPos = new T.Vector3();
-    const cardScale = new T.Vector3();
-    for (let j = 0; j < 34; j++) {
-      const angle = j * 2.399,
-        radius = 1.6 + Math.sin(j * 4) * 0.9;
-      cardPos.set(
-        x + Math.sin(angle) * radius * scale,
-        (5 + (j % 5) * 0.55) * scale,
-        z + Math.cos(angle) * radius * scale,
-      );
-      cardEuler.set((j % 3) * 0.65, angle, (j % 2) * 0.5);
-      cardQuat.setFromEuler(cardEuler);
-      cardScale.set(3.5 * scale, 3.5 * scale, 1);
-      cardMatrix.compose(cardPos, cardQuat, cardScale);
-      const cardGeo = a.foliage.clone();
-      cardGeo.applyMatrix4(cardMatrix);
-      // Bend leaf card normals radially outward from crown center so sunlight shades smoothly.
-      const pAttr = cardGeo.getAttribute('position');
-      const nAttr = cardGeo.getAttribute('normal');
-      const cy = 5.35 * scale;
-      for (let v = 0; v < pAttr.count; v++) {
-        const dx = pAttr.getX(v) - x;
-        const dy = pAttr.getY(v) - cy;
-        const dz = pAttr.getZ(v) - z;
-        const len = Math.hypot(dx, dy, dz) || 1;
-        nAttr.setXYZ(v, dx / len, dy / len, dz / len);
-      }
-      nAttr.needsUpdate = true;
-      leafCards.push(cardGeo);
-      if (j < 5) {
-        const branch = a.mesh(
-          root,
-          a.cylinder,
-          a.wood,
-          [
-            x + Math.sin(angle) * 0.7 * scale,
-            4.5 * scale,
-            z + Math.cos(angle) * 0.7 * scale,
-          ],
-          [0.09 * scale, 3 * scale, 0.09 * scale],
-        );
-        branch.rotation.set(Math.cos(angle) * 0.5, 0, Math.sin(angle) * 0.5);
-      }
-    }
-    const mergedLeaves = mergeGeometries(leafCards, false);
-    leafCards.forEach((g) => g.dispose());
-    if (mergedLeaves) {
-      if (temps) temps.push(mergedLeaves);
-      else a.geo(mergedLeaves);
-      a.mesh(root, mergedLeaves, a.leaves, [0, 0, 0], [1, 1, 1]);
-    }
+  private tankModel(enemy: boolean): TankModel {
+    return {
+      ...makeTank(this.art, enemy),
+      lastDist: NaN,
+      wrecked: false,
+      blown: false,
+    };
   }
   private buildBridge() {
     const a = this.art;
@@ -602,6 +552,14 @@ export class TankScene {
       );
       arch.rotation.y = Math.PI / 2;
     }
+    // End piers with capstones mark the crossing from the far end of the street.
+    for (const x of [-6.3, 6.3])
+      for (const z of [-337, -307]) {
+        a.soft(this.bridge, a.stone, [x, 1.5, z], [1.7, 3, 1.7]);
+        a.soft(this.bridge, a.stone, [x, 3.15, z], [2, 0.35, 2]);
+      }
+    for (const z of [-314, -322, -330])
+      a.soft(this.bridge, a.stone, [0, -1.6, z], [13.4, 3.6, 1.6]);
     const cable = new T.CatmullRomCurve3([
       new T.Vector3(17, 0.14, -297),
       new T.Vector3(9, 0.1, -305),
@@ -619,42 +577,583 @@ export class TankScene {
     if (width && height) {
       this.renderer.setSize(width, height, false);
       this.post?.setSize(width, height);
-      this.camera.aspect = width / height;
+      // Held upright, a phone's thumbs cover the lower third: lift the horizon and
+      // the aim point so the tank rides above the controls.
+      this.portrait = width / height < 0.8;
+      this.aimY = this.portrait ? 0.4 : 0.5;
+      if (this.portrait) {
+        this.camera.setViewOffset(
+          width,
+          height * 1.2,
+          0,
+          height * 0.2,
+          width,
+          height,
+        );
+        this.camera.aspect = width / (height * 1.2);
+      } else {
+        this.camera.clearViewOffset();
+        this.camera.aspect = width / height;
+      }
       this.camera.updateProjectionMatrix();
       this.onResize?.();
     }
   }
-  private burst(e: TankEvent) {
-    if (IGNORED_BURSTS.has(e.kind)) return;
-    const big = e.kind === 'destroy',
-      material = e.surface ?? 'metal';
-    const muzzle = e.kind === 'cannon' || e.kind === 'mg';
-    const small = e.strength < 0.3;
-    const metal = material === 'metal',
-      wood = material === 'wood';
-    const normal = e.normal ?? { x: 0, y: 1, z: 0 };
-    const solidImpact = !muzzle && material !== 'soft';
-    const tint = wood
-      ? 0x786044
-      : material === 'earth'
-        ? 0x73664c
-        : metal
-          ? 0x5b605a
-          : 0xa69b81;
-    if (
-      e.kind === 'cannon' ||
-      big ||
-      (!small && !muzzle && e.strength >= 0.7)
-    ) {
-      this.flashLight.position.set(
-        e.at.x + normal.x * 0.5,
-        e.at.y + Math.max(0.8, normal.y * 0.6),
-        e.at.z + normal.z * 0.5,
+  /** Signed deterministic jitter in -1..1. */
+  private j() {
+    return scatter(++this.seed) * 2 - 1;
+  }
+  private r() {
+    return scatter(++this.seed);
+  }
+  private puff(
+    tint: Rgb,
+    x: number,
+    y: number,
+    z: number,
+    vx: number,
+    vy: number,
+    vz: number,
+    life: number,
+    size: number,
+    grow: number,
+    alpha = 0.6,
+    drag = 1.1,
+    lift = 0,
+  ) {
+    this.smoke.emit(
+      x,
+      y,
+      z,
+      vx,
+      vy,
+      vz,
+      life,
+      size,
+      grow,
+      tint[0],
+      tint[1],
+      tint[2],
+      alpha,
+      drag,
+      lift,
+    );
+  }
+  private flame(
+    x: number,
+    y: number,
+    z: number,
+    vx: number,
+    vy: number,
+    vz: number,
+    life: number,
+    size: number,
+    grow: number,
+    heat = 1,
+    lift = 0,
+    drag = 1.5,
+  ) {
+    this.fire.emit(
+      x,
+      y,
+      z,
+      vx,
+      vy,
+      vz,
+      life,
+      size,
+      grow,
+      2.6 * heat,
+      1.45 * heat,
+      0.45 * heat,
+      1,
+      drag,
+      lift,
+    );
+  }
+  private sparks(
+    count: number,
+    x: number,
+    y: number,
+    z: number,
+    n: Point,
+    speed: number,
+  ) {
+    for (let i = 0; i < count; i++)
+      this.flame(
+        x,
+        y,
+        z,
+        n.x * speed * 0.5 + this.j() * speed,
+        Math.abs(n.y) * speed * 0.5 + this.r() * speed,
+        n.z * speed * 0.5 + this.j() * speed,
+        0.35 + this.r() * 0.45,
+        0.16 + this.r() * 0.12,
+        0,
+        1.35,
+        -12,
+        0.4,
       );
-      this.flashLight.intensity = big ? 95 : e.kind === 'cannon' ? 60 : 40;
+  }
+  private chip(
+    count: number,
+    x: number,
+    y: number,
+    z: number,
+    n: Point,
+    speed: number,
+    tint: number,
+    wood = false,
+    size = 0.12,
+  ) {
+    for (let i = 0; i < count; i++) {
+      const p = this.chips[this.chipHead];
+      this.chipHead = (this.chipHead + 1) % MAX_FRAGMENTS;
+      p.x = x + n.x * 0.08;
+      p.y = y + n.y * 0.08;
+      p.z = z + n.z * 0.08;
+      p.vx = n.x * speed * 0.6 + this.j() * speed * 0.8;
+      p.vy = Math.max(0.5, n.y * speed) + this.r() * speed;
+      p.vz = n.z * speed * 0.6 + this.j() * speed * 0.8;
+      p.age = 0;
+      p.life = 3.5 + this.r() * 2.5;
+      p.size = size * (0.7 + this.r() * 1.1);
+      p.wood = wood;
+      p.tint = tint;
+      p.spin = this.r() * 6;
     }
-    if (e.kind === 'destroy' && e.coverId !== undefined) {
-      this.collapses.set(e.coverId, { start: this.last, pulse: -1 });
+  }
+  private ring(
+    tint: Rgb,
+    x: number,
+    z: number,
+    count: number,
+    speed: number,
+    size: number,
+    alpha: number,
+  ) {
+    for (let i = 0; i < count; i++) {
+      const angle = (i / count) * Math.PI * 2 + this.r() * 0.3;
+      const v = speed * (0.75 + this.r() * 0.5);
+      this.puff(
+        tint,
+        x + Math.sin(angle) * 0.9,
+        0.25,
+        z + Math.cos(angle) * 0.9,
+        Math.sin(angle) * v,
+        0.4,
+        Math.cos(angle) * v,
+        1.2 + this.r() * 0.8,
+        size,
+        size * 1.9,
+        alpha,
+        3,
+        0.2,
+      );
+    }
+  }
+  private groundTint(x: number, z: number) {
+    return roadDistance(x, z) < 0 && Math.abs(x) < 8
+      ? TINT.dustRoad
+      : TINT.dustEarth;
+  }
+  private light(x: number, y: number, z: number, intensity: number) {
+    if (intensity < this.flashLight.intensity) return;
+    this.flashLight.position.set(x, y, z);
+    this.flashLight.intensity = intensity;
+  }
+  private rumble(x: number, z: number, strength: number, reach = 110) {
+    const distance = Math.hypot(
+      x - this.player.root.position.x,
+      z - this.player.root.position.z,
+    );
+    this.shake = Math.max(
+      this.shake,
+      strength * Math.max(0, 1 - distance / reach),
+    );
+  }
+  /** Fireball, rolling black smoke, sparks, a ground shock ring and thrown debris. */
+  private explode(
+    x: number,
+    y: number,
+    z: number,
+    scale: number,
+    tint: number,
+  ) {
+    const lite = this.touch;
+    for (let i = 0; i < (lite ? 4 : 7); i++)
+      this.flame(
+        x + this.j() * scale * 0.8,
+        y + this.r() * scale,
+        z + this.j() * scale * 0.8,
+        this.j() * 3,
+        2 + this.r() * 5 * scale,
+        this.j() * 3,
+        0.4 + this.r() * 0.45,
+        (2.3 + this.r() * 1.9) * scale,
+        3.6 * scale,
+        1.3,
+      );
+    for (let i = 0; i < (lite ? 7 : 14); i++)
+      this.puff(
+        i % 3 ? TINT.black : TINT.dark,
+        x + this.j() * scale,
+        y + 0.4 + this.r() * scale,
+        z + this.j() * scale,
+        this.j() * 2.6,
+        2.4 + this.r() * 4,
+        this.j() * 2.6,
+        3.4 + this.r() * 3,
+        1.9 * scale,
+        1.7 * scale,
+        0.74,
+        1.3,
+        0.8,
+      );
+    this.sparks(lite ? 8 : 18, x, y + 0.4, z, UP, 9 + scale * 3);
+    this.ring(this.groundTint(x, z), x, z, lite ? 8 : 14, 7 * scale, 1.3, 0.42);
+    this.chip(
+      lite ? 8 : 16,
+      x,
+      y + 0.3,
+      z,
+      UP,
+      6 + scale * 2,
+      tint,
+      false,
+      0.16,
+    );
+    this.light(x, y + 1.5, z, 110 + scale * 40);
+    this.rumble(x, z, 0.5 + scale * 0.25, 140);
+  }
+  private scar(e: TankEvent, normal: Point, size: number) {
+    const slot = this.scarSerial++ % MAX_SCARS;
+    this.object.position.set(
+      e.at.x + normal.x * 0.025,
+      e.at.y + normal.y * 0.025,
+      e.at.z + normal.z * 0.025,
+    );
+    this.scratchVec.set(normal.x, normal.y, normal.z).normalize();
+    this.object.quaternion.setFromUnitVectors(this.scratchZ, this.scratchVec);
+    this.object.rotateZ(this.scarSerial * 2.399);
+    this.object.scale.setScalar(size);
+    this.object.updateMatrix();
+    this.scars.setMatrixAt(slot, this.object.matrix);
+    this.scars.count = Math.min(MAX_SCARS, this.scarSerial);
+    this.scars.instanceMatrix.needsUpdate = true;
+    this.scarOwners.delete(slot);
+    if (e.coverId !== undefined) this.scarOwners.set(slot, e.coverId);
+  }
+  private muzzle(e: TankEvent, s: TankState) {
+    const { x, y, z } = e.at;
+    if (e.kind === 'mg') {
+      this.flame(x, y, z, 0, 0, 0, 0.05, 0.55, 2, 1.2);
+      if (this.seed % 3 === 0)
+        this.puff(
+          TINT.gun,
+          x,
+          y,
+          z,
+          this.j(),
+          0.6,
+          this.j(),
+          0.7,
+          0.35,
+          0.9,
+          0.3,
+        );
+      this.seed++;
+      return;
+    }
+    if (e.source && e.source !== 'player') {
+      const enemy = s.enemies.find((n) => n.id === e.enemyId);
+      const ax = (enemy?.aim.x ?? s.x) - x,
+        az = (enemy?.aim.z ?? s.z) - z,
+        len = Math.hypot(ax, az) || 1;
+      const dx = ax / len,
+        dz = az / len;
+      if (e.source === 'rocket') {
+        // Backblast: flame and a rolling grey cloud behind the launcher.
+        this.flame(x - dx, y, z - dz, -dx * 9, 0.5, -dz * 9, 0.22, 1.4, 4, 1.1);
+        for (let i = 0; i < 7; i++)
+          this.puff(
+            TINT.grey,
+            x - dx * (1 + i * 0.3),
+            y + this.j() * 0.3,
+            z - dz * (1 + i * 0.3),
+            -dx * (3 + i * 1.4) + this.j(),
+            0.6 + this.r(),
+            -dz * (3 + i * 1.4) + this.j(),
+            1.6 + this.r() * 1.2,
+            0.8,
+            1.6,
+            0.55,
+            2.2,
+            0.3,
+          );
+      } else {
+        this.flame(
+          x + dx * 3,
+          y,
+          z + dz * 3,
+          dx * 8,
+          0,
+          dz * 8,
+          0.1,
+          2.4,
+          5,
+          1.4,
+        );
+        for (let i = 0; i < 6; i++)
+          this.puff(
+            TINT.gun,
+            x + dx * 3,
+            y,
+            z + dz * 3,
+            dx * (4 + i * 2) + this.j() * 1.5,
+            0.5 + this.r(),
+            dz * (4 + i * 2) + this.j() * 1.5,
+            1.5 + this.r() * 1.3,
+            0.9,
+            1.8,
+            0.5,
+            2.6,
+            0.4,
+          );
+        this.ring(this.groundTint(x, z), x + dx * 2, z + dz * 2, 8, 5, 1, 0.32);
+      }
+      this.light(x, y + 0.6, z, 70);
+      return;
+    }
+    const cp = Math.cos(s.pitch),
+      dx = Math.sin(s.turret) * cp,
+      dy = Math.sin(s.pitch),
+      dz = -Math.cos(s.turret) * cp;
+    // Blinding core, a tongue of flame down the bore line, then the smoke it leaves.
+    this.flame(
+      x + dx,
+      y + dy,
+      z + dz,
+      dx * 5,
+      dy * 5,
+      dz * 5,
+      0.17,
+      3.8,
+      9,
+      1.7,
+    );
+    for (let i = 0; i < 4; i++)
+      this.flame(
+        x + dx * (0.8 + i * 0.9),
+        y + dy * (0.8 + i * 0.9),
+        z + dz * (0.8 + i * 0.9),
+        dx * (16 + i * 9),
+        dy * (16 + i * 9),
+        dz * (16 + i * 9),
+        0.1 + i * 0.03,
+        1.9 - i * 0.28,
+        4,
+        1.35,
+      );
+    for (let i = 0; i < 7; i++)
+      this.flame(
+        x + dx,
+        y + dy,
+        z + dz,
+        dx * (26 + this.r() * 26) + this.j() * 5,
+        dy * 30 + this.j() * 4,
+        dz * (26 + this.r() * 26) + this.j() * 5,
+        0.22 + this.r() * 0.2,
+        0.17,
+        0,
+        1.4,
+        -6,
+        0.6,
+      );
+    const lite = this.touch;
+    for (let i = 0; i < (lite ? 6 : 11); i++)
+      this.puff(
+        TINT.gun,
+        x + dx * 1.2,
+        y + dy * 1.2,
+        z + dz * 1.2,
+        dx * (4 + i * 2.1) + this.j() * 2,
+        dy * (4 + i * 2) + 0.4 + this.r() * 1.2,
+        dz * (4 + i * 2.1) + this.j() * 2,
+        1.5 + this.r() * 1.5,
+        1.4 + this.r() * 0.8,
+        2.3,
+        0.4,
+        2.5,
+        0.7,
+      );
+    // The blast flattens the grass and lifts a ring of dust from under the barrel.
+    this.ring(
+      this.groundTint(s.x, s.z),
+      x - dx * 1.6,
+      z - dz * 1.6,
+      lite ? 10 : 18,
+      9.5,
+      1.6,
+      0.36,
+    );
+    this.light(x + dx * 1.5, y + 0.4, z + dz * 1.5, 170);
+    this.kick = 1;
+    this.hullRock = 1;
+    this.shake = Math.max(this.shake, 0.5);
+  }
+  private impact(e: TankEvent) {
+    const n = e.normal ?? UP,
+      { x, y, z } = e.at,
+      surface = e.surface ?? 'metal';
+    if (e.strength < 0.3) {
+      // Machine-gun strike: a flick of dust or a spark, nothing more.
+      if (surface === 'metal') this.sparks(3, x, y, z, n, 4);
+      else
+        this.puff(
+          surface === 'leaf'
+            ? TINT.leaf
+            : surface === 'masonry'
+              ? TINT.masonry
+              : surface === 'wood'
+                ? TINT.wood
+                : TINT.dustEarth,
+          x,
+          y + 0.05,
+          z,
+          n.x * 2 + this.j(),
+          1 + n.y * 2,
+          n.z * 2 + this.j(),
+          0.7 + this.r() * 0.4,
+          0.32,
+          1.1,
+          0.5,
+          2,
+        );
+      if (surface === 'masonry' || surface === 'earth')
+        this.chip(1, x, y, z, n, 2.5, 0x9a9079, false, 0.05);
+      if (surface === 'masonry' || surface === 'wood') this.scar(e, n, 0.23);
+      return;
+    }
+    const lite = this.touch;
+    if (surface === 'earth') {
+      // Dirt fountain: clods go up and come back down, dust rolls out low.
+      for (let i = 0; i < (lite ? 7 : 13); i++)
+        this.puff(
+          TINT.earth,
+          x + this.j() * 0.5,
+          0.3,
+          z + this.j() * 0.5,
+          this.j() * 2.6,
+          7 + this.r() * 8,
+          this.j() * 2.6,
+          1.5 + this.r() * 1.2,
+          0.9 + this.r() * 0.7,
+          1.5,
+          0.78,
+          0.6,
+          -10,
+        );
+      this.ring(TINT.dustEarth, x, z, lite ? 7 : 12, 5.5, 1.1, 0.4);
+      this.flame(x, 0.5, z, 0, 3, 0, 0.13, 1.9, 5, 1.1);
+      this.chip(lite ? 6 : 12, x, 0.2, z, UP, 6, 0x5f5240, false, 0.13);
+      this.scar(e, n, 2.6);
+      this.light(x, 1.2, z, 60);
+    } else if (surface === 'metal') {
+      this.sparks(lite ? 10 : 20, x, y, z, n, 9);
+      this.flame(x, y, z, n.x * 2, 1, n.z * 2, 0.14, 1.6, 4, 1.4);
+      for (let i = 0; i < 5; i++)
+        this.puff(
+          TINT.dark,
+          x,
+          y,
+          z,
+          n.x * 2 + this.j() * 1.5,
+          1.5 + this.r() * 2,
+          n.z * 2 + this.j() * 1.5,
+          1.6 + this.r(),
+          0.8,
+          1.3,
+          0.55,
+        );
+      this.chip(5, x, y, z, n, 5, 0x3a3936, false, 0.08);
+      this.light(x + n.x, y + 0.5, z + n.z, 80);
+    } else if (surface === 'leaf') {
+      for (let i = 0; i < 9; i++)
+        this.puff(
+          i % 2 ? TINT.leaf : TINT.dustEarth,
+          x,
+          y,
+          z,
+          n.x * 3 + this.j() * 3,
+          1 + this.r() * 4,
+          n.z * 3 + this.j() * 3,
+          1.4 + this.r(),
+          0.8,
+          1.4,
+          0.55,
+          1.8,
+          -2,
+        );
+      this.chip(8, x, y, z, n, 5, 0x55663f, true, 0.07);
+      this.flame(x, y, z, 0, 1, 0, 0.1, 1.3, 4);
+    } else {
+      const wood = surface === 'wood';
+      const tint = wood
+        ? TINT.wood
+        : surface === 'soft'
+          ? TINT.dustEarth
+          : TINT.masonry;
+      for (let i = 0; i < (lite ? 7 : 13); i++)
+        this.puff(
+          tint,
+          x + n.x * 0.2,
+          y,
+          z + n.z * 0.2,
+          n.x * (2.5 + this.r() * 6) + this.j() * 2.4,
+          1 + this.r() * 3.5,
+          n.z * (2.5 + this.r() * 6) + this.j() * 2.4,
+          2.6 + this.r() * 2.2,
+          1.6 + this.r() * 0.8,
+          2.3,
+          0.68,
+          1.8,
+          0.25,
+        );
+      for (let i = 0; i < 3; i++)
+        this.flame(
+          x + n.x * 0.3,
+          y,
+          z + n.z * 0.3,
+          n.x * 3 + this.j() * 2,
+          1 + this.r() * 2,
+          n.z * 3 + this.j() * 2,
+          0.2 + this.r() * 0.12,
+          2.6 + this.r() * 1.4,
+          6,
+          1.35,
+        );
+      this.sparks(5, x, y, z, n, 6);
+      this.chip(
+        lite ? 6 : 13,
+        x,
+        y,
+        z,
+        n,
+        6,
+        wood ? 0x786044 : 0xa69b81,
+        wood,
+        wood ? 0.1 : 0.15,
+      );
+      if (surface !== 'soft') this.scar(e, n, 1.7);
+      this.light(x + n.x * 0.6, y + 0.6, z + n.z * 0.6, 60);
+    }
+    this.rumble(x, z, 0.28, 90);
+  }
+  private destroy(e: TankEvent, s: TankState) {
+    const { x, y, z } = e.at;
+    if (e.coverId !== undefined) {
+      const c = s.cover.find((cover) => cover.id === e.coverId);
       for (const [slot, owner] of this.scarOwners)
         if (owner === e.coverId) {
           this.object.scale.setScalar(0);
@@ -663,123 +1162,279 @@ export class TankScene {
           this.scarOwners.delete(slot);
         }
       this.scars.instanceMatrix.needsUpdate = true;
-    }
-    if (
-      e.kind === 'impact' &&
-      (material === 'masonry' || material === 'wood' || material === 'earth')
-    ) {
-      const slot = this.scarSerial++ % 72;
-      this.object.position.set(
-        e.at.x + normal.x * 0.025,
-        e.at.y + normal.y * 0.025,
-        e.at.z + normal.z * 0.025,
-      );
-      this.scratchVec.set(normal.x, normal.y, normal.z).normalize();
-      this.object.quaternion.setFromUnitVectors(this.scratchZ, this.scratchVec);
-      this.object.rotateZ(this.scarSerial * 2.399);
-      this.object.scale.setScalar(
-        small ? 0.23 : material === 'earth' ? 2.4 : 1.6,
-      );
-      this.object.updateMatrix();
-      this.scars.setMatrixAt(slot, this.object.matrix);
-      this.scars.count = Math.min(72, this.scarSerial);
-      this.scars.instanceMatrix.needsUpdate = true;
-      this.scarOwners.delete(slot);
-      if (e.coverId !== undefined) this.scarOwners.set(slot, e.coverId);
-    }
-    const count = muzzle
-      ? e.kind === 'mg'
-        ? 3
-        : 12
-      : small
-        ? 5
-        : big
-          ? 38
-          : 24;
-    for (let i = 0; i < count; i++) {
-      const n = e.at.x + e.at.z + i * 8.7 + this.last;
-      const solid = solidImpact && i % 3 === 0;
-      const spark = (metal || muzzle || (big && i % 5 === 0)) && i % 2 === 0;
-      const speed = small ? 1.5 : big ? 7 : 4;
-      const px = e.at.x + normal.x * 0.06;
-      const py = e.at.y + normal.y * 0.06;
-      const pz = e.at.z + normal.z * 0.06;
-      const vx = normal.x * speed + Math.sin(n * 3) * speed * 0.75;
-      const vy =
-        Math.max(0.5, normal.y * speed) + Math.abs(Math.cos(n)) * speed * 0.7;
-      const vz = normal.z * speed + Math.cos(n * 7) * speed * 0.75;
-      if (solid) {
-        if (this.solidParticles.length >= MAX_FRAGMENTS)
-          this.solidParticles.shift();
-        this.solidParticles.push({
-          x: px,
-          y: py,
-          z: pz,
-          vx,
-          vy,
-          vz,
-          age: 0,
-          life: 4 + Math.abs(Math.sin(n)) * 2,
-          size: small ? 0.045 : 0.12 + (i % 4) * 0.075,
-          wood,
-          tint,
-          spin: 0,
-        });
-      } else if (spark) {
-        if (this.fireParticles.length >= MAX_FIRE) this.fireParticles.shift();
-        const serial = ++this.particleSerial;
-        this.fireParticles.push({
-          x: px,
-          y: py,
-          z: pz,
-          vx,
-          vy,
-          vz,
-          age: 0,
-          life: big ? 0.28 + (i % 3) * 0.08 : 0.15 + (i % 4) * 0.055,
-          size: muzzle && e.kind === 'cannon' ? 0.95 : big ? 1.45 : 0.28,
-          spin: (serial * 1.7) % (Math.PI * 2),
-          seed: (serial * 0.6180339887) % 1,
-        });
+      if (c?.kind === 'house') {
+        this.collapses.set(e.coverId, { start: s.time, pulse: -1 });
+        this.explode(x, y, z, 1.3, 0xa69b81);
+        this.rumble(c.x, c.z, 0.9, 160);
       } else {
-        if (this.smokeParticles.length >= MAX_SMOKE)
-          this.smokeParticles.shift();
-        const serial = ++this.particleSerial;
-        this.smokeParticles.push({
-          x: px,
-          y: py,
-          z: pz,
-          vx,
-          vy,
-          vz,
-          age: 0,
-          life: big ? 3.8 : small ? 0.8 : 2.2,
-          size: small ? 0.45 : 1.05 + (i % 4) * 0.35,
-          tint:
-            material === 'masonry'
-              ? 0xb5ab96
-              : material === 'earth'
-                ? 0x998770
-                : 0x74766b,
-          spin: (serial * 1.3) % (Math.PI * 2),
-          seed: (serial * 0.6180339887) % 1,
-        });
+        // Garden walls and fences burst apart along the line of the blow.
+        const wood = c?.kind === 'fence';
+        const n = e.normal ?? UP;
+        this.chip(
+          wood ? 14 : 20,
+          x,
+          0.7,
+          z,
+          n,
+          5,
+          wood ? 0x786044 : 0xa69b81,
+          wood,
+          wood ? 0.1 : 0.17,
+        );
+        for (let i = 0; i < (wood ? 5 : 12); i++)
+          this.puff(
+            wood ? TINT.wood : TINT.masonry,
+            x + this.j() * (c ? c.w * 0.3 : 1),
+            0.6,
+            z + this.j() * 0.6,
+            this.j() * 3,
+            1 + this.r() * 3,
+            this.j() * 3,
+            1.8 + this.r() * 1.5,
+            1.1,
+            1.6,
+            0.55,
+            1.6,
+            0.2,
+          );
+        this.rumble(x, z, 0.3, 60);
       }
+      return;
     }
-    if (e.kind === 'damage') this.shake = 1;
-    if (e.kind === 'cannon' && e.strength === 1) this.shake = 0.3;
-    const distance = Math.hypot(
-      e.at.x - this.player.root.position.x,
-      e.at.z - this.player.root.position.z,
+    if (!e.target) {
+      // The bridge goes up: stone, water and the mission with it.
+      for (let i = 0; i < 4; i++) {
+        this.explode(this.j() * 3, 1, -312 - i * 6, 2.4, 0xa69b81);
+        for (let k = 0; k < 6; k++)
+          this.puff(
+            TINT.water,
+            this.j() * 8,
+            0.3,
+            -312 - i * 6,
+            this.j() * 3,
+            12 + this.r() * 10,
+            this.j() * 3,
+            2.4,
+            1.6,
+            2,
+            0.7,
+            0.5,
+            -9,
+          );
+      }
+      this.shake = 1;
+      return;
+    }
+    if (e.target === 'rocket') {
+      for (let i = 0; i < 6; i++)
+        this.puff(
+          TINT.dustEarth,
+          x,
+          y,
+          z,
+          this.j() * 2.5,
+          1 + this.r() * 2.5,
+          this.j() * 2.5,
+          1.6 + this.r(),
+          0.8,
+          1.4,
+          0.55,
+        );
+      this.chip(6, x, y, z, UP, 4, 0x6f5b3f, true, 0.08);
+      return;
+    }
+    const scale = e.target === 'gun' ? 1.5 : 2.2;
+    this.explode(
+      x,
+      Math.max(1, y),
+      z,
+      scale,
+      e.target === 'demolition' ? 0x786044 : 0x3a3936,
     );
-    if (!small && !muzzle)
-      this.shake = Math.max(
-        this.shake,
-        (big ? 0.75 : 0.25) * Math.max(0, 1 - distance / 90),
+    const enemy = s.enemies.find((n) => n.id === e.enemyId);
+    const bx = enemy?.x ?? x,
+      bz = enemy?.z ?? z;
+    this.burns.push({
+      x: bx,
+      y: e.target === 'tank' ? 1.9 : 0.8,
+      z: bz,
+      scale: e.target === 'gun' ? 0.75 : 1.2,
+      until: s.time + (e.target === 'gun' ? 22 : 90),
+      jetFrom: e.target === 'tank' ? s.time + 0.55 : 0,
+      jetUntil: e.target === 'tank' ? s.time + 3.4 : 0,
+    });
+    if (e.target === 'tank') {
+      // Ammunition cooks off: a second, larger blast lifts the turret off its ring.
+      this.pending.push({
+        time: s.time + 1.35,
+        x: bx,
+        y: 2.2,
+        z: bz,
+        scale: 2.6,
+        tank: e.enemyId ?? 0,
+      });
+      const model = this.tanks.get(e.enemyId ?? 0);
+      if (model) this.setWrecked(model, true);
+    } else if (e.target === 'demolition') {
+      // The stacked charges go in a ragged chain.
+      for (let i = 0; i < 4; i++)
+        this.pending.push({
+          time: s.time + 0.22 + i * 0.27,
+          x: bx + this.j() * 3.2,
+          y: 0.8 + this.r() * 1.5,
+          z: bz + this.j() * 3.2,
+          scale: 1.5 + this.r() * 0.9,
+          tank: 0,
+        });
+    }
+  }
+  private playerHit(e: TankEvent, s: TankState) {
+    const bearing = e.bearing ?? s.yaw,
+      bx = Math.sin(bearing),
+      bz = -Math.cos(bearing);
+    const x = s.x + bx * 2,
+      z = s.z + bz * 2,
+      n = { x: bx, y: 0.3, z: bz };
+    this.sparks(e.kind === 'ricochet' ? 22 : 14, x, 1.7, z, n, 10);
+    this.flame(
+      x,
+      1.7,
+      z,
+      bx * 2,
+      1,
+      bz * 2,
+      0.16,
+      e.kind === 'ricochet' ? 1.4 : 2.6,
+      5,
+      1.4,
+    );
+    if (e.kind === 'damage')
+      for (let i = 0; i < 9; i++)
+        this.puff(
+          i % 2 ? TINT.black : TINT.dark,
+          x,
+          1.6,
+          z,
+          bx * 2 + this.j() * 2,
+          1.5 + this.r() * 3,
+          bz * 2 + this.j() * 2,
+          1.8 + this.r() * 1.4,
+          1,
+          1.6,
+          0.6,
+        );
+    this.chip(6, x, 1.6, z, n, 6, 0x3a3936, false, 0.09);
+    this.light(x, 2.4, z, 120);
+    this.shake = e.kind === 'ricochet' ? 0.6 : 1;
+    // The camera is shoved away from the blow so its direction registers at once.
+    this.joltX = -bx * (e.kind === 'ricochet' ? 0.5 : 1);
+    this.joltZ = -bz * (e.kind === 'ricochet' ? 0.5 : 1);
+    this.hullRock = -0.7;
+  }
+  private crush(e: TankEvent, s: TankState) {
+    const p = s.props[(e.propId ?? 0) - 1];
+    if (!p) return;
+    const heading = s.speed < 0 ? s.yaw + Math.PI : s.yaw;
+    this.props.crush(p, heading);
+    const wood = e.surface === 'wood',
+      soft = e.surface === 'soft';
+    const tint =
+      p.kind === 'bale'
+        ? 0xb59c58
+        : soft
+          ? 0x978963
+          : wood
+            ? 0x8a7150
+            : 0x55604f;
+    this.chip(
+      wood ? 9 : 6,
+      p.x,
+      0.5,
+      p.z,
+      UP,
+      3.2,
+      tint,
+      wood || p.kind === 'bale',
+      0.09,
+    );
+    for (let i = 0; i < 4; i++)
+      this.puff(
+        p.kind === 'bale' ? TINT.gun : this.groundTint(p.x, p.z),
+        p.x,
+        0.3,
+        p.z,
+        this.j() * 2,
+        0.6 + this.r(),
+        this.j() * 2,
+        1.2,
+        0.7,
+        1.3,
+        0.4,
+        2,
       );
+    if (e.surface === 'metal') this.sparks(4, p.x, 0.4, p.z, UP, 3);
+    this.shake = Math.max(this.shake, 0.12);
+  }
+  private burst(e: TankEvent, s: TankState) {
+    switch (e.kind) {
+      case 'cannon':
+      case 'mg':
+        this.muzzle(e, s);
+        break;
+      case 'impact':
+        this.impact(e);
+        break;
+      case 'destroy':
+        this.destroy(e, s);
+        break;
+      case 'damage':
+      case 'ricochet':
+        this.playerHit(e, s);
+        break;
+      case 'crush':
+        this.crush(e, s);
+        break;
+      case 'wave':
+        // Reinforcements arrive through the smoke drifting off the far bank.
+        for (let i = 0; i < 14; i++)
+          this.puff(
+            TINT.grey,
+            e.at.x + this.j() * 14,
+            1 + this.r() * 3,
+            e.at.z + this.j() * 6,
+            this.j(),
+            0.4,
+            1 + this.r(),
+            5 + this.r() * 3,
+            4,
+            1.2,
+            0.5,
+            0.3,
+          );
+        break;
+      default:
+        break;
+    }
+  }
+  /** Swap a knocked-out tank to burnt plate; restored when the mission restarts. */
+  private setWrecked(model: TankModel, wrecked: boolean) {
+    if (model.wrecked === wrecked) return;
+    model.wrecked = wrecked;
+    const live = this.art.enemyPaint,
+      dead = this.art.charred;
+    model.root.traverse((o) => {
+      if (!(o instanceof T.Mesh) || o instanceof T.InstancedMesh) return;
+      if (wrecked && o.material === live) o.material = dead;
+      else if (!wrecked && o.material === dead) o.material = live;
+    });
+    if (!wrecked) {
+      model.blown = false;
+      model.turret.position.set(0, 2, 0);
+      model.turret.rotation.set(0, 0, 0);
+    }
   }
   private animateTank(
-    model: ReturnType<typeof makeTank>,
+    model: TankModel,
     distance: number,
     yaw: number,
     turret: number,
@@ -787,16 +1442,11 @@ export class TankScene {
     recoil: number,
   ) {
     model.root.rotation.y = -yaw;
-    model.turret.rotation.y = -(turret - yaw);
+    if (!model.blown) model.turret.rotation.y = -(turret - yaw);
     model.barrel.rotation.x = pitch;
-    model.barrel.position.z = -1.03 + recoil * 0.3;
-    const isPlayer = model === this.player;
-    const prevDist = isPlayer
-      ? this.lastPlayerTrackDist
-      : this.lastEnemyTrackDist;
-    if (distance === prevDist) return;
-    if (isPlayer) this.lastPlayerTrackDist = distance;
-    else this.lastEnemyTrackDist = distance;
+    model.barrel.position.z = -1.03 + recoil * 0.55;
+    if (distance === model.lastDist) return;
+    model.lastDist = distance;
     let w = 0;
     for (const side of [-1, 1]) {
       for (const z of TANK_WHEEL_Z) {
@@ -847,18 +1497,247 @@ export class TankScene {
       }
     model.tracks.instanceMatrix.needsUpdate = true;
   }
+  /** Dust off the tracks, exhaust, burning wrecks and rocket trails. */
+  private emitters(s: TankState, dt: number) {
+    const speed = Math.abs(s.speed);
+    this.emitClock += dt;
+    if (this.emitClock > (this.touch ? 0.09 : 0.05)) {
+      this.emitClock = 0;
+      const fx = Math.sin(s.yaw),
+        fz = -Math.cos(s.yaw),
+        back = s.speed >= 0 ? -1 : 1;
+      if (speed > 0.6) {
+        const tint = this.groundTint(s.x, s.z),
+          earth = tint === TINT.dustEarth;
+        for (const side of [-1, 1]) {
+          this.puff(
+            tint,
+            s.x + fx * back * 2.6 - fz * side * 1.43 + this.j() * 0.3,
+            0.3,
+            s.z + fz * back * 2.6 + fx * side * 1.43 + this.j() * 0.3,
+            fx * back * 1.6 + this.j() * 0.6,
+            0.7 + this.r() * 0.7,
+            fz * back * 1.6 + this.j() * 0.6,
+            (earth ? 1.9 : 1.3) + this.r() * 0.8,
+            0.7,
+            earth ? 1.7 : 1.2,
+            Math.min(1, speed / 4.5) * (earth ? 0.36 : 0.2),
+            1.6,
+            0.25,
+          );
+        }
+      }
+      // Radial engine: a thin haze at idle, a dark cough when the driver opens up.
+      const accel = (speed - this.lastSpeed) / 0.05;
+      this.lastSpeed = speed;
+      if (s.status === 'playing' && (accel > 0.25 || this.seed % 4 === 0))
+        this.puff(
+          accel > 0.25 ? TINT.black : TINT.dark,
+          s.x - fx * 2.75 + this.j() * 0.5,
+          1.15,
+          s.z - fz * 2.75 + this.j() * 0.5,
+          -fx * 2 + this.j() * 0.4,
+          1.1,
+          -fz * 2 + this.j() * 0.4,
+          0.9 + this.r() * 0.6,
+          0.4,
+          1.1,
+          accel > 0.25 ? 0.45 : 0.14,
+          2,
+          0.6,
+        );
+      this.seed++;
+      for (const r of s.shells)
+        if (r.source === 'rocket')
+          this.puff(
+            TINT.gun,
+            r.x,
+            r.y,
+            r.z,
+            this.j() * 0.4,
+            0.3,
+            this.j() * 0.4,
+            1.1,
+            0.4,
+            1.1,
+            0.5,
+            1,
+          );
+    }
+    this.burnClock += dt;
+    if (this.burnClock > (this.touch ? 0.13 : 0.075)) {
+      this.burnClock = 0;
+      this.burnTick++;
+      let nearest = 70,
+        lit: Burn | null = null;
+      for (let i = this.burns.length - 1; i >= 0; i--) {
+        const b = this.burns[i];
+        if (s.time > b.until) {
+          this.burns.splice(i, 1);
+          continue;
+        }
+        const distance = Math.hypot(b.x - s.x, b.z - s.z);
+        if (distance < nearest) {
+          nearest = distance;
+          lit = b;
+        }
+        if (distance > 170) continue;
+        // Fires die back to a smoulder over their last ten seconds.
+        const vigour = Math.min(1, (b.until - s.time) / 10);
+        if (vigour > 0.25 || this.burnTick % 2 === 0)
+          this.flame(
+            b.x + this.j() * 0.7 * b.scale,
+            b.y + this.r() * 0.3,
+            b.z + this.j() * 0.7 * b.scale,
+            this.j() * 0.4,
+            1.5 + this.r() * 1.6,
+            this.j() * 0.4,
+            0.45 + this.r() * 0.4,
+            (0.9 + this.r() * 0.9) * b.scale * (0.5 + vigour * 0.5),
+            0.5,
+            0.95,
+            2.4,
+          );
+        if (this.burnTick % 3 === 0)
+          this.puff(
+            TINT.black,
+            b.x + this.j() * 0.5,
+            b.y + 1.3 * b.scale,
+            b.z + this.j() * 0.5,
+            0.9 + this.j() * 0.3,
+            2.3 + this.r(),
+            0.3,
+            4.6 + this.r() * 2,
+            1.2 * b.scale,
+            1.25,
+            0.58,
+            0.2,
+            0.3,
+          );
+        if (s.time > b.jetFrom && s.time < b.jetUntil) {
+          // Propellant fire roars out of the hatches like a blowtorch.
+          for (let k = 0; k < 2; k++)
+            this.flame(
+              b.x + this.j() * 0.3,
+              b.y + 0.9,
+              b.z + this.j() * 0.3,
+              this.j() * 1.5,
+              12 + this.r() * 9,
+              this.j() * 1.5,
+              0.3 + this.r() * 0.2,
+              1.2,
+              2.2,
+              1.5,
+              0,
+              0.8,
+            );
+          this.sparks(2, b.x, b.y + 1, b.z, UP, 9);
+        }
+      }
+      if (lit) {
+        this.fireLight.position.set(lit.x, lit.y + 1.4, lit.z);
+        this.fireLight.intensity = 22 + this.r() * 16;
+      } else this.fireLight.intensity = 0;
+    }
+    for (let i = this.pending.length - 1; i >= 0; i--) {
+      const p = this.pending[i];
+      if (s.time < p.time) continue;
+      this.pending.splice(i, 1);
+      this.explode(p.x, p.y, p.z, p.scale, 0x3a3936);
+      const model = this.tanks.get(p.tank);
+      if (model) {
+        model.blown = true;
+        model.turret.position.set(0.5, 2.3, 0.7);
+        model.turret.rotation.set(0.14, model.turret.rotation.y + 0.9, 0.3);
+      }
+    }
+  }
+  private poseCamera(
+    s: TankState,
+    zoom: boolean,
+    reduced: boolean,
+    dt: number,
+  ) {
+    const sinT = Math.sin(s.turret),
+      cosT = Math.cos(s.turret);
+    const tall = this.portrait;
+    const follow = zoom ? 3.6 : tall ? 20.5 : 12.4,
+      height = zoom ? 4 : tall ? 8.2 : 5.4;
+    const a = this.camA,
+      b = this.camB;
+    a.x = s.x;
+    a.y = 3.4;
+    a.z = s.z;
+    b.x = s.x - sinT * follow;
+    b.y = height;
+    b.z = s.z + cosT * follow;
+    // Keep the lens outside buildings: pull in along the boom rather than clip a wall.
+    let t = 1;
+    for (const c of s.cover) {
+      if (c.health <= 0 || (c.kind !== 'house' && c.kind !== 'church'))
+        continue;
+      if (Math.abs(c.x - s.x) > 40 || Math.abs(c.z - s.z) > 40) continue;
+      this.camHalf.x = c.w / 2 + 0.7;
+      this.camHalf.y = c.h / 2 + 4;
+      this.camHalf.z = c.d / 2 + 0.7;
+      const hit = segmentBox(a, b, c, this.camHalf);
+      if (hit !== null && hit < t) t = hit;
+    }
+    this.camT =
+      t < this.camT ? t : this.camT + (t - this.camT) * Math.min(1, dt * 3);
+    const reach = Math.max(0.2, this.camT * 0.96);
+    const still = reduced ? 0 : 1;
+    this.scratchEye.set(
+      a.x +
+        (b.x - a.x) * reach +
+        this.joltX * 0.9 * still -
+        sinT * this.kick * 0.45 * still,
+      a.y +
+        (b.y - a.y) * reach +
+        (1 - this.camT) * 2.4 +
+        this.kick * 0.12 * still,
+      a.z +
+        (b.z - a.z) * reach +
+        this.joltZ * 0.9 * still +
+        cosT * this.kick * 0.45 * still,
+    );
+    if (!this.cameraReady || s.status !== 'playing') {
+      this.camera.position.copy(this.scratchEye);
+      this.cameraReady = true;
+    } else this.camera.position.lerp(this.scratchEye, Math.min(1, dt * 10));
+    const muzzle = tankMuzzle(s);
+    const wobble = this.shake * still;
+    this.camera.lookAt(
+      muzzle.x + sinT * 100 + cosT * Math.sin(s.time * 41) * wobble * 0.5,
+      muzzle.y +
+        Math.sin(s.pitch) * 100 +
+        Math.sin(s.time * 53) * wobble * 0.5 +
+        this.kick * 1.5 * still,
+      muzzle.z - cosT * 100 + sinT * Math.sin(s.time * 41) * wobble * 0.5,
+    );
+    const targetFov =
+      (zoom ? (tall ? 38 : 30) : tall ? 74 : 60) + this.kick * 2.6 * still;
+    if (Math.abs(this.camera.fov - targetFov) > 0.01) {
+      this.camera.fov = targetFov;
+      this.camera.updateProjectionMatrix();
+    }
+  }
   render(s: TankState, zoom: boolean, reduced: boolean) {
     if (this.disposed) return;
     const dt = Math.max(0, Math.min(0.15, s.time - this.last));
     this.last = s.time;
     this.visualTime += dt;
-    for (const e of s.events) this.burst(e);
+    for (const e of s.events) this.burst(e, s);
     s.events = [];
     this.flashLight.intensity = Math.max(
       0,
-      this.flashLight.intensity - dt * 260,
+      this.flashLight.intensity - dt * 520 - this.flashLight.intensity * dt * 6,
     );
-    this.shake = Math.max(0, this.shake - dt * 2);
+    this.shake = Math.max(0, this.shake - dt * 2.2);
+    this.kick *= Math.exp(-dt * 7);
+    this.joltX *= Math.exp(-dt * 6);
+    this.joltZ *= Math.exp(-dt * 6);
+    this.hullRock *= Math.exp(-dt * 5);
     this.trackPhase += s.speed * dt;
     this.markDistance += Math.hypot(s.x - this.markX, s.z - this.markZ);
     this.markX = s.x;
@@ -917,11 +1796,16 @@ export class TankScene {
       s.pitch,
       s.recoil,
     );
+    // The hull squats on its springs under recoil and rocks when struck.
+    const aligned = Math.cos(s.turret - s.yaw);
     this.player.root.rotation.x = reduced
       ? 0
       : Math.sin(s.distance * 1.4) *
           Math.min(0.013, Math.abs(s.speed) * 0.002) +
-        s.recoil * 0.025;
+        this.hullRock * 0.045 * aligned;
+    this.player.root.rotation.z = reduced
+      ? 0
+      : this.hullRock * 0.04 * Math.sin(s.turret - s.yaw);
     for (const c of s.cover) {
       const m = this.covers.get(c.id)!;
       const collapse = this.collapses.get(c.id);
@@ -933,160 +1817,129 @@ export class TankScene {
         const coverState = this.coverStates.get(c.id);
         if (age < 2.1 || coverState !== 'collapsed') {
           const poseAge = Math.min(2.1, age);
-          m.collapseParts.forEach((part, index) => {
+          for (let index = 0; index < m.collapseParts.length; index++) {
+            const part = m.collapseParts[index];
             const pose = collapsePose(poseAge, index, c.h, c.id);
             part.position.y = (index >= 4 ? c.h : 0) + pose.y;
             part.rotation.set(pose.x, 0, pose.z);
-          });
+          }
           this.coverStates.set(c.id, age < 2.1 ? 'collapsing' : 'collapsed');
         }
-        const pulse = Math.floor(age / 0.4);
-        if (pulse !== collapse.pulse && age < 2.1) {
+        const pulse = Math.floor(age / 0.35);
+        if (pulse !== collapse.pulse && age < 2.5) {
           collapse.pulse = pulse;
-          for (let i = 0; i < 14; i++) {
-            const angle = (i / 14) * Math.PI * 2;
-            if (this.smokeParticles.length >= MAX_SMOKE)
-              this.smokeParticles.shift();
-            const serial = ++this.particleSerial;
-            this.smokeParticles.push({
-              x: c.x + Math.sin(angle) * c.w * 0.43,
-              y: 0.3 + (pulse === 0 ? c.h * 0.55 : 0),
-              z: c.z + Math.cos(angle) * c.d * 0.43,
-              vx: Math.sin(angle) * (2 + pulse),
-              vy: 1.1 + pulse * 0.2,
-              vz: Math.cos(angle) * (2 + pulse),
-              age: 0,
-              life: 3.4,
-              size: 2.2 + pulse * 0.5,
-              tint: 0xb2a48b,
-              spin: (serial * 1.3) % (Math.PI * 2),
-              seed: (serial * 0.6180339887) % 1,
-            });
+          // Each failing panel throws a wall of plaster dust that hangs in the street.
+          const count = this.touch ? 9 : 16;
+          for (let i = 0; i < count; i++) {
+            const angle = (i / count) * Math.PI * 2 + pulse;
+            this.puff(
+              i % 3 ? TINT.masonry : TINT.grey,
+              c.x + Math.sin(angle) * c.w * 0.45,
+              0.4 + (pulse < 2 ? this.r() * c.h * 0.6 : 0),
+              c.z + Math.cos(angle) * c.d * 0.45,
+              Math.sin(angle) * (2.5 + pulse * 1.3),
+              0.9 + this.r() * 1.6,
+              Math.cos(angle) * (2.5 + pulse * 1.3),
+              3.4 + this.r() * 2.6,
+              2.4 + pulse * 0.5,
+              1.5,
+              0.48,
+              1.1,
+              0.12,
+            );
           }
+          if (pulse > 0 && pulse < 5)
+            this.chip(
+              this.touch ? 6 : 12,
+              c.x + this.j() * c.w * 0.4,
+              1 + this.r() * c.h * 0.5,
+              c.z + this.j() * c.d * 0.4,
+              UP,
+              5,
+              pulse % 2 ? 0xa69b81 : 0x7a5a48,
+              false,
+              0.22,
+            );
+          this.rumble(c.x, c.z, 0.45, 150);
         }
       } else if (c.health > 0 && this.coverStates.get(c.id) !== 'intact') {
-        m.collapseParts.forEach((part, index) => {
+        for (let index = 0; index < m.collapseParts.length; index++) {
+          const part = m.collapseParts[index];
           part.position.y = index >= 4 ? c.h : 0;
           part.rotation.set(0, 0, 0);
-        });
+        }
         this.coverStates.set(c.id, 'intact');
       }
     }
+    let glints = 0;
+    const glint = this.glintData;
     for (const e of s.enemies) {
       if (e.kind === 'tank') {
-        this.enemyTank.root.visible = e.active;
-        if (e.active) {
-          this.enemyTank.root.position.set(e.x, 0.005, e.z);
-          this.animateTank(
-            this.enemyTank,
-            s.time * (e.alerted && e.health > 0 ? 1.6 : 0),
-            e.yaw,
-            e.yaw,
-            0,
-            0,
-          );
-          this.enemyTank.root.rotation.z = e.health <= 0 ? 0.1 : 0;
-        }
+        const model = this.tanks.get(e.id)!;
+        model.root.visible = e.active;
+        if (!e.active) continue;
+        if (e.health > 0 && model.wrecked) this.setWrecked(model, false);
+        model.root.position.set(e.x, 0.005, e.z);
+        this.animateTank(model, e.z, e.yaw, e.yaw, 0, 0);
+        model.root.rotation.z = e.health <= 0 ? 0.07 : 0;
       } else {
         const m = this.enemies.get(e.id)!;
-        m.root.visible = e.active;
+        const dead = e.health <= 0;
+        m.root.visible = m.perch.visible = e.active;
+        if (!e.active) continue;
         m.root.position.set(e.x, e.kind === 'rocket' ? e.y - 0.8 : 0, e.z);
-        m.root.rotation.y = -Math.atan2(s.x - e.x, -(s.z - e.z));
-        m.soldier.rotation.x = e.health <= 0 ? 1.5 : 0;
-        m.soldier.position.y = e.health <= 0 ? -0.5 : 0;
-        m.weapon.visible = e.health > 0;
-        m.root.scale.setScalar(
-          e.kind === 'demolition' && e.health <= 0 ? 0.35 : 1,
-        );
-        if (e.kind === 'rocket' && e.warning <= 0) m.weapon.rotation.x = -0.6;
-        if (e.warning > 0) {
-          m.soldier.position.y = Math.sin(e.warning * 8) * 0.06;
+        if (!dead) m.root.rotation.y = -Math.atan2(s.x - e.x, -(s.z - e.z));
+        m.soldier.rotation.x = dead ? 1.5 : 0;
+        m.soldier.position.y = dead ? (e.kind === 'gun' ? 0.25 : -0.5) : 0;
+        if (e.kind === 'rocket') {
+          m.weapon.visible = !dead;
           m.weapon.rotation.x =
-            e.kind === 'rocket' ? -Math.max(0, e.warning - 1.1) * 0.6 : -0.06;
+            e.warning > 0 ? -Math.max(0, e.warning - 1.1) * 0.6 : -0.6;
+          if (e.warning > 0 && !dead)
+            m.soldier.position.y = Math.sin(e.warning * 8) * 0.06;
+        } else if (e.kind === 'gun') {
+          // A knocked-out gun slumps on a broken axle instead of vanishing.
+          m.weapon.rotation.set(dead ? 0.16 : 0, 0, dead ? 0.42 : 0);
+          m.weapon.position.y = dead ? -0.12 : 0;
+        } else {
+          m.weapon.scale.set(1, dead ? 0.3 : 1, 1);
+          m.weapon.rotation.y = dead ? 0.6 : 0;
         }
+      }
+      // Sight glint: the last warning before a crew that has drawn a bead fires.
+      if (e.warning > 0 && e.health > 0 && glints < GLINTS) {
+        const total = e.kind === 'rocket' ? 2.3 : 1.8,
+          urgency = 1 - e.warning / total;
+        const dx = s.x - e.x,
+          dz = s.z - e.z,
+          len = Math.hypot(dx, dz) || 1;
+        const size =
+          (0.7 + urgency * 1.5) *
+          (0.75 + 0.25 * Math.sin(s.time * 38)) *
+          Math.max(1, len / 45);
+        const o = glints++ * 5;
+        glint[o] = e.x + (dx / len) * 1.4;
+        glint[o + 1] = e.y + (e.kind === 'rocket' ? 0.55 : 0.2);
+        glint[o + 2] = e.z + (dz / len) * 1.4;
+        glint[o + 3] = size;
+        glint[o + 4] = 0.55 + urgency * 0.45;
       }
     }
     this.supply.visible = !s.supplied;
     this.bridge.visible = !(s.status === 'lost' && s.demolition === 0);
-    this.smokeClock += dt;
-    if (this.smokeClock > 0.12) {
-      this.smokeClock = 0;
-      for (const e of s.enemies)
-        if (
-          e.active &&
-          e.health <= 0 &&
-          (e.kind === 'tank' || e.kind === 'gun' || e.kind === 'demolition')
-        ) {
-          if (this.smokeParticles.length >= MAX_SMOKE)
-            this.smokeParticles.shift();
-          const serial = ++this.particleSerial;
-          this.smokeParticles.push({
-            x: e.x,
-            y: 1,
-            z: e.z,
-            vx: 0.7,
-            vy: 1.6,
-            vz: 0.1,
-            age: 0,
-            life: 5,
-            size: 2,
-            tint: 0x3b3832,
-            spin: (serial * 1.3) % (Math.PI * 2),
-            seed: (serial * 0.6180339887) % 1,
-          });
-        }
-      if (Math.abs(s.speed) > 0.5) {
-        if (this.smokeParticles.length >= MAX_SMOKE)
-          this.smokeParticles.shift();
-        const serial = ++this.particleSerial;
-        this.smokeParticles.push({
-          x: s.x - Math.sin(s.yaw) * 2,
-          y: 0.3,
-          z: s.z + Math.cos(s.yaw) * 2,
-          vx: 0.6,
-          vy: 0.4,
-          vz: 0,
-          age: 0,
-          life: 2,
-          size: 1,
-          tint: 0x858071,
-          spin: (serial * 1.3) % (Math.PI * 2),
-          seed: (serial * 0.6180339887) % 1,
-        });
-      }
-    }
-    const follow = zoom ? 7.2 : 15;
-    this.scratchEye.set(
-      s.x - Math.sin(s.turret) * follow,
-      zoom ? 5.1 : 6.2,
-      s.z + Math.cos(s.turret) * follow,
-    );
-    if (!this.cameraReady || s.status !== 'playing') {
-      this.camera.position.copy(this.scratchEye);
-      this.cameraReady = true;
-    } else this.camera.position.lerp(this.scratchEye, Math.min(1, dt * 9));
-    const muzzle = tankMuzzle(s);
-    this.camera.lookAt(
-      muzzle.x + Math.sin(s.turret) * 100,
-      muzzle.y +
-        Math.sin(s.pitch) * 100 +
-        (reduced ? 0 : Math.sin(s.time * 53) * this.shake * 0.35),
-      muzzle.z - Math.cos(s.turret) * 100,
-    );
-    const targetFov = zoom ? 35 : 58;
-    if (this.camera.fov !== targetFov) {
-      this.camera.fov = targetFov;
-      this.camera.updateProjectionMatrix();
-    }
+    this.emitters(s, dt);
+    if (this.flyover.update(dt, s.x, s.z)) this.onFlyover?.();
+    this.poseCamera(s, zoom, reduced, dt);
 
     let solidWrite = 0;
     const prevSolid = this.fragments.count;
-    for (let i = 0; i < this.solidParticles.length; i++) {
-      const p = this.solidParticles[i];
+    for (let i = 0; i < MAX_FRAGMENTS; i++) {
+      const p = this.chips[i];
+      if (p.age >= p.life) continue;
       p.age += dt;
       if (p.age >= p.life) continue;
       stepFragment(p, dt);
-      if (p.y > 0.09 || Math.hypot(p.vx, p.vy, p.vz) > 0.3) p.spin += dt;
+      if (p.y > 0.09 || Math.abs(p.vx) + Math.abs(p.vz) > 0.3) p.spin += dt;
       const fade = Math.max(0, Math.min(1, (p.life - p.age) / 0.6));
       const size = p.size * fade;
       this.object.position.set(p.x, Math.max(0.05, p.y), p.z);
@@ -1098,10 +1951,8 @@ export class TankScene {
       );
       this.object.updateMatrix();
       this.fragments.setMatrixAt(solidWrite, this.object.matrix);
-      this.fragments.setColorAt(solidWrite, this.color.setHex(p.tint));
-      this.solidParticles[solidWrite++] = p;
+      this.fragments.setColorAt(solidWrite++, this.color.setHex(p.tint));
     }
-    this.solidParticles.length = solidWrite;
     this.fragments.count = solidWrite;
     if (solidWrite > 0 || prevSolid > 0) {
       this.fragments.instanceMatrix.needsUpdate = true;
@@ -1109,92 +1960,83 @@ export class TankScene {
         this.fragments.instanceColor.needsUpdate = true;
     }
 
-    let fireWrite = 0;
-    for (let i = 0; i < this.fireParticles.length; i++) {
-      const p = this.fireParticles[i];
-      p.age += dt;
-      if (p.age >= p.life) continue;
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
-      p.z += p.vz * dt;
-      p.vx *= Math.exp(-dt * 1.1);
-      p.vz *= Math.exp(-dt * 1.1);
-      p.vy -= dt * 9;
-      const u = p.age / p.life;
-      const size = p.size * (1 + p.age * 1.4);
+    const flames = this.fire.update(dt, this.firePool);
+    for (let g = 0, o = 0; g < glints; g++, o += 5)
       this.firePool.set(
-        fireWrite,
-        p.x,
-        Math.max(0.05, p.y),
-        p.z,
-        size,
-        size,
-        2.6,
-        1.45,
-        0.45,
-        1 - u,
-        p.spin + p.age * 2.2,
-        p.seed,
+        flames + g,
+        glint[o],
+        glint[o + 1],
+        glint[o + 2],
+        glint[o + 3],
+        glint[o + 3],
+        2.9,
+        2.5,
+        1.7,
+        glint[o + 4],
+        s.time * 3,
+        0.3,
       );
-      this.fireParticles[fireWrite++] = p;
-    }
-    this.fireParticles.length = fireWrite;
-    this.firePool.commit(fireWrite, this.visualTime);
-
-    let smokeWrite = 0;
-    for (let i = 0; i < this.smokeParticles.length; i++) {
-      const p = this.smokeParticles[i];
-      p.age += dt;
-      if (p.age >= p.life) continue;
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
-      p.z += p.vz * dt;
-      p.vx *= Math.exp(-dt * 1.1);
-      p.vz *= Math.exp(-dt * 1.1);
-      const fade = Math.max(0, Math.min(1, (p.life - p.age) / 0.6));
-      const size = p.size * (1 + p.age * 0.85);
-      this.color.setHex(p.tint).multiplyScalar(1 - (p.age / p.life) * 0.2);
-      this.smokePool.set(
-        smokeWrite,
-        p.x,
-        Math.max(0.05, p.y),
-        p.z,
-        size,
-        size,
-        this.color.r,
-        this.color.g,
-        this.color.b,
-        0.65 * fade,
-        p.spin + p.age * 0.35,
-        p.seed,
-      );
-      this.smokeParticles[smokeWrite++] = p;
-    }
-    this.smokeParticles.length = smokeWrite;
-    this.smokePool.commit(smokeWrite, this.visualTime);
+    this.firePool.commit(flames + glints, this.visualTime);
+    this.smokePool.commit(
+      this.smoke.update(dt, this.smokePool),
+      this.visualTime,
+    );
+    this.columns.update(this.visualTime);
 
     const prevShells = this.shells.count;
     this.shells.count = Math.min(80, s.shells.length);
+    let tracer = 0;
     for (let i = 0; i < this.shells.count; i++) {
       const r = s.shells[i];
+      const speed = Math.hypot(r.vx, r.vy, r.vz) || 1;
+      const ux = r.vx / speed,
+        uy = r.vy / speed,
+        uz = r.vz / speed;
+      const rocket = r.source === 'rocket';
       this.object.position.set(r.x, r.y, r.z);
-      this.scratchVec.set(r.vx, r.vy, r.vz).normalize();
+      this.scratchVec.set(ux, uy, uz);
       this.object.quaternion.setFromUnitVectors(this.scratchZ, this.scratchVec);
       this.object.scale.set(
-        r.mg ? 0.035 : 0.09,
-        r.mg ? 0.035 : 0.09,
-        r.mg ? 1 : 2,
+        r.mg ? 0.03 : rocket ? 0.11 : 0.1,
+        r.mg ? 0.03 : rocket ? 0.11 : 0.1,
+        r.mg ? 0.8 : rocket ? 0.7 : 1.6,
       );
       this.object.updateMatrix();
       this.shells.setMatrixAt(i, this.object.matrix);
+      // Seen from behind a streak foreshortens to nothing, so the round carries a glow.
+      if (!r.mg)
+        this.flame(r.x, r.y, r.z, 0, 0, 0, 0.07, rocket ? 1.1 : 0.9, 0, 1.2);
+      if (tracer < MAX_TRACERS) {
+        // The streak never reaches back past the muzzle it left.
+        const length = Math.min(
+          r.mg ? 9 : rocket ? 3.2 : r.enemy ? 13 : 18,
+          r.age * speed,
+        );
+        this.tracers.set(
+          tracer++,
+          r.x - ux * length,
+          r.y - uy * length,
+          r.z - uz * length,
+          r.x,
+          r.y,
+          r.z,
+          r.mg ? 0.035 : rocket ? 0.16 : 0.1,
+          r.enemy && !rocket ? 1.5 : 3.2,
+          r.enemy && !rocket ? 2.6 : r.mg ? 2.2 : 1.7,
+          r.enemy && !rocket ? 1.6 : 0.6,
+          r.mg ? 0.8 : 1,
+        );
+      }
     }
+    this.tracers.commit(tracer);
     if (this.shells.count > 0 || prevShells > 0)
       this.shells.instanceMatrix.needsUpdate = true;
     this.riverUniforms.uTime.value = s.time;
-    this.allies.forEach((ally, i) => {
-      const visible = s.phase === 'hold' || s.status === 'won';
-      ally.root.visible = visible;
-      if (!visible) return;
+    const marching = s.phase === 'hold' || s.status === 'won';
+    for (let i = 0; i < this.allies.length; i++) {
+      const ally = this.allies[i];
+      ally.root.visible = marching;
+      if (!marching) continue;
       const walking = s.phase === 'hold' && s.status !== 'won';
       const stride = walking ? Math.sin(s.time * 6.5 + i * 1.3) * 0.42 : 0;
       const bob = walking
@@ -1210,7 +2052,7 @@ export class TankScene {
       ally.rightLeg.rotation.x = -stride;
       ally.leftArm.rotation.x = -stride * 0.55;
       ally.rightArm.rotation.x = stride * 0.35;
-    });
+    }
     if (this.post) this.post.render();
     else this.renderer.render(this.scene, this.camera);
   }
@@ -1219,27 +2061,34 @@ export class TankScene {
     return {
       draws: this.renderer.info.render.calls,
       triangles: this.renderer.info.render.triangles,
-      particles:
-        this.smokeParticles.length +
-        this.fireParticles.length +
-        this.solidParticles.length,
+      particles: this.smoke.alive + this.fire.alive + this.fragments.count,
       marks: this.scars.count,
       geometries: this.renderer.info.memory.geometries,
       textures: this.renderer.info.memory.textures,
     };
   }
-  reset() {
-    this.smokeParticles.length = 0;
-    this.fireParticles.length = 0;
-    this.solidParticles.length = 0;
+  /** `s` is the fresh battle; without it only transient effects are cleared. */
+  reset(s?: TankState) {
+    this.smoke.clear();
+    this.fire.clear();
+    for (const p of this.chips) p.life = 0;
     this.smokePool.clear();
     this.firePool.clear();
+    this.tracers.clear();
     this.fragments.count = 0;
     this.flashLight.intensity = 0;
+    this.fireLight.intensity = 0;
+    this.burns.length = 0;
+    this.pending.length = 0;
     this.collapses.clear();
     this.coverStates.clear();
-    this.lastPlayerTrackDist = NaN;
-    this.lastEnemyTrackDist = NaN;
+    this.player.lastDist = NaN;
+    for (const model of this.tanks.values()) {
+      model.lastDist = NaN;
+      this.setWrecked(model, false);
+    }
+    if (s) this.props.reset(s.props);
+    this.flyover.reset();
     this.scarOwners.clear();
     this.scarSerial = 0;
     this.scars.count = 0;
@@ -1252,7 +2101,8 @@ export class TankScene {
     this.markZ = 18;
     this.trackMarks.count = 0;
     this.markAlphaAttr.needsUpdate = true;
-    this.shake = 0;
+    this.shake = this.kick = this.joltX = this.joltZ = this.hullRock = 0;
+    this.camT = 1;
     this.cameraReady = false;
   }
   dispose() {
@@ -1263,6 +2113,8 @@ export class TankScene {
     this.renderer.domElement.remove();
     this.smokePool.dispose();
     this.firePool.dispose();
+    this.tracers.dispose();
+    this.columns.dispose();
     this.post?.dispose();
     this.scene.traverse((o) => {
       if (o instanceof T.InstancedMesh) o.dispose();

@@ -22,7 +22,14 @@ import {
 } from './squad-tactics';
 import {
   AIM_BOUNDS,
+  GRENADE_DAMAGE,
+  GRENADE_WINDUP,
+  JEEP_FIRST_DELAY,
   JEEP_HEALTH,
+  JEEP_INTERVAL,
+  MORTAR_DAMAGE,
+  carriesGrenade,
+  emptyWaveStats,
   grenadeFlight,
   grenadeImpactPoint,
   SMOKE_FLIGHT,
@@ -47,6 +54,9 @@ const OVERHEAT_AT = 100;
 const OVERHEAT_RELEASE = 30;
 const BREACH_DAMAGE = 20;
 const MAX_CORPSES = 18;
+// A parked jeep empties slowly enough that destroying it still denies riders.
+const JEEP_UNLOAD_DELAY = 1;
+const JEEP_UNLOAD_INTERVAL = 0.8;
 
 function clamp(value: number, minimum: number, maximum: number): number {
   return Math.min(maximum, Math.max(minimum, value));
@@ -77,7 +87,7 @@ export function createPillboxBattle(): PillboxBattle {
     grenades: [],
     smoke: [],
     jeepSpawned: 0,
-    jeepTimer: 5,
+    jeepTimer: JEEP_FIRST_DELAY[0],
     vehiclesStopped: 0,
     pendingInfantry: Array.from({ length: WAVE_COUNTS[0] }, (_, i) => i + 1),
     playerGrenades: [],
@@ -89,6 +99,10 @@ export function createPillboxBattle(): PillboxBattle {
     supportCredit: 0,
     airSupportCharges: 0,
     airStrike: null,
+    streak: 0,
+    streakUntil: 0,
+    bestStreak: 0,
+    waveStats: emptyWaveStats(),
   };
 }
 
@@ -126,7 +140,7 @@ function spawnSoldier(battle: PillboxBattle, id: number): void {
     waypoint: 0,
     offset: ((id % 3) - 1) * 1.1,
     speed: ADVANCE_SPEED * (0.92 + (id % 5) * 0.04),
-    grenadeState: 'ready',
+    grenadeState: carriesGrenade(id) ? 'ready' : 'spent',
     grenadeTimer: 0,
     usesFoxhole: role === 'rifle' && id % 3 !== 1,
   });
@@ -165,13 +179,17 @@ function reinforce(
     coverIndex: 2,
     waypoint: infantryRoute(lane, offset).length - 1,
     speed: ADVANCE_SPEED,
-    grenadeState: 'ready',
+    grenadeState: slot % 2 === 0 ? 'ready' : 'spent',
     grenadeTimer: 0,
   });
   jeep.passengers--;
 }
 
-function updateJeeps(battle: PillboxBattle, dt: number) {
+function updateJeeps(
+  battle: PillboxBattle,
+  dt: number,
+  events: PillboxEvent[],
+) {
   battle.jeepTimer -= dt;
   if (battle.jeepSpawned < battle.wave && battle.jeepTimer <= 0) {
     const id = battle.wave * 10 + battle.jeepSpawned;
@@ -184,11 +202,13 @@ function updateJeeps(battle: PillboxBattle, dt: number) {
       waypoint: 0,
       health: JEEP_HEALTH,
       passengers: 4,
-      timer: 0.45,
+      timer: JEEP_UNLOAD_DELAY,
       phase: 'driving',
     });
     battle.jeepSpawned++;
-    battle.jeepTimer = 7;
+    battle.jeepTimer = JEEP_INTERVAL;
+    battle.message = `Jeep inbound on the ${side < 0 ? 'left' : 'right'}! Stop it before it unloads.`;
+    events.push({ type: 'jeep-inbound', x: side * 10, z: -132, side });
   }
   for (const jeep of battle.jeeps) {
     if (jeep.phase === 'leaving') {
@@ -216,7 +236,7 @@ function updateJeeps(battle: PillboxBattle, dt: number) {
       jeep.timer -= dt;
       while (jeep.timer <= 0 && jeep.passengers > 0) {
         reinforce(battle, jeep);
-        jeep.timer += 0.45;
+        jeep.timer += JEEP_UNLOAD_INTERVAL;
       }
       if (!jeep.passengers) {
         jeep.phase = 'leaving';
@@ -246,19 +266,6 @@ function updateJeeps(battle: PillboxBattle, dt: number) {
   }
 }
 
-function damageBunker(
-  battle: PillboxBattle,
-  amount: number,
-  events: PillboxEvent[],
-) {
-  battle.health = Math.max(0, battle.health - amount);
-  if (battle.health === 0) {
-    battle.status = 'lost';
-    battle.message = 'The pillbox has fallen.';
-    events.push({ type: 'lost' });
-  }
-}
-
 function updateGrenades(
   battle: PillboxBattle,
   dt: number,
@@ -267,12 +274,20 @@ function updateGrenades(
   for (const grenade of battle.grenades) {
     grenade.age += dt;
     if (grenade.age >= grenadeFlight(grenade)) {
-      events.push({
-        type: 'grenade-impact',
-        ...grenadeImpactPoint(grenade.id),
-      });
-      battle.message = 'Grenade hit! Stop throwers before they release.';
-      damageBunker(battle, grenade.kind === 'mortar' ? 9 : 12, events);
+      const impact = grenadeImpactPoint(grenade.id);
+      events.push({ type: 'grenade-impact', ...impact });
+      battle.message =
+        grenade.kind === 'mortar'
+          ? 'Mortar hit! Silence the crew by the surf.'
+          : 'Grenade hit! Stop throwers before they release.';
+      damagePosition(
+        battle,
+        grenade.kind === 'mortar' ? MORTAR_DAMAGE : GRENADE_DAMAGE,
+        events,
+        grenade.kind === 'mortar' ? 'mortar' : 'grenade',
+        impact.x,
+        impact.z,
+      );
       if (battle.status === 'lost') break;
     }
   }
@@ -343,13 +358,19 @@ function moveSoldier(
   ) {
     soldier.grenadeState = 'windup';
     soldier.grenadeTimer += dt;
-    if (soldier.grenadeTimer >= 1.4) {
+    if (soldier.grenadeTimer >= GRENADE_WINDUP) {
       soldier.grenadeState = 'spent';
       battle.grenades.push({
         id: soldier.id,
         x: soldier.x,
         z: soldier.z,
         age: 0,
+      });
+      events.push({
+        type: 'grenade-thrown',
+        id: soldier.id,
+        x: soldier.x,
+        z: soldier.z,
       });
       battle.message = 'Grenade incoming!';
     }
@@ -391,14 +412,17 @@ function moveSoldier(
     const target = route[soldier.waypoint];
     if (!target || soldier.z >= BREACH_Z) {
       soldier.phase = 'breached';
-      battle.health = Math.max(0, battle.health - BREACH_DAMAGE);
-      battle.message = `Breach! Bunker integrity ${battle.health}%.`;
       events.push({ type: 'breach', x: soldier.x, z: soldier.z });
-      if (battle.health === 0) {
-        battle.status = 'lost';
-        battle.message = 'The pillbox has fallen.';
-        events.push({ type: 'lost' });
-      }
+      damagePosition(
+        battle,
+        BREACH_DAMAGE,
+        events,
+        'breach',
+        soldier.x,
+        soldier.z,
+      );
+      if (battle.status === 'playing')
+        battle.message = `Breach! Bunker integrity ${battle.health}%.`;
       return;
     }
     const dx = target.x - soldier.x,
@@ -436,6 +460,7 @@ function moveSoldier(
 
 function fireRound(battle: PillboxBattle, events: PillboxEvent[]): void {
   battle.shots += 1;
+  battle.waveStats.shots += 1;
   battle.heat = Math.min(
     OVERHEAT_AT,
     battle.heat + HEAT_PER_SHOT * (1 - battle.barrelLevel * 0.1),
@@ -472,6 +497,7 @@ function fireRound(battle: PillboxBattle, events: PillboxEvent[]): void {
       } else battle.message = `Ramp hit — ${c.rampHealth} hits to disable.`;
     }
     battle.hits++;
+    battle.waveStats.hits++;
     events.push({
       type: 'shot',
       x: battle.aimX,
@@ -490,6 +516,7 @@ function fireRound(battle: PillboxBattle, events: PillboxEvent[]): void {
   if (vehicle) {
     vehicle.health--;
     battle.hits++;
+    battle.waveStats.hits++;
     events.push({
       type: 'shot',
       x: vehicle.x,
@@ -542,6 +569,7 @@ function fireRound(battle: PillboxBattle, events: PillboxEvent[]): void {
   } else if (target) {
     hit = true;
     battle.hits += 1;
+    battle.waveStats.hits += 1;
     const precise = nearest <= 0.8;
     target.health -= precise ? 2 : 1;
     if (target.health <= 0) {
@@ -612,7 +640,7 @@ export function stepPillbox(
   battle.time += dt;
 
   if (battle.intermission <= 0) {
-    updateLandingCraft(battle, dt);
+    updateLandingCraft(battle, dt, events);
     battle.spawnTimer -= dt;
     const count = WAVE_COUNTS[battle.wave - 1];
     while (battle.spawned < count && battle.spawnTimer <= 0) {
@@ -655,14 +683,24 @@ export function stepPillbox(
     }
   }
 
-  if (battle.intermission <= 0) updateJeeps(battle, dt);
+  if (battle.intermission <= 0) updateJeeps(battle, dt, events);
   for (const c of battle.landingCraft)
     if (c.phase === 'unloading' && c.gunnerHealth > 0 && c.passengers > 0) {
       c.attackTimer -= dt;
       if (c.attackTimer <= 0) {
         c.attackTimer = 6;
         events.push({ type: 'enemy-fire', x: c.x - 1.3, z: c.z - 4.5 });
-        damagePosition(battle, 2, events);
+        // At this range the craft guns mostly rake the sand; every other burst lands.
+        c.bursts = (c.bursts ?? 0) + 1;
+        if (c.bursts % 2 === 0)
+          damagePosition(
+            battle,
+            1,
+            events,
+            'craft-gunner',
+            c.x - 1.3,
+            c.z - 4.5,
+          );
       }
     }
   updatePlayerWeapons(battle, dt, events);

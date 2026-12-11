@@ -804,6 +804,8 @@ export function prepareDeath(g: Guard, time: number) {
       ? 'kneel'
       : actions[(g.id + g.hits + Math.floor(time * 3)) % actions.length];
 }
+/** Seconds after entry before an undisturbed guard can fully spot the player. */
+export const SPAWN_GRACE = 4;
 function updateGuard(g: Guard, b: BunkerState, dt: number) {
   g.startle = Math.max(0, g.startle - dt);
   const distance = Math.hypot(b.x - g.x, b.z - g.z);
@@ -819,7 +821,10 @@ function updateGuard(g: Guard, b: BunkerState, dt: number) {
     g.lastZ = b.z;
     g.memory = 4.5;
     const previous = g.awareness;
-    g.awareness = Math.min(1, g.awareness + dt / (0.38 + g.id * 0.055));
+    // Stepping in buys a few seconds to read the room: until then a guard who
+    // has not been shot at stays at "noticing" and cannot open fire.
+    const ceiling = b.time < SPAWN_GRACE && !g.alert ? 0.6 : 1;
+    g.awareness = Math.min(ceiling, g.awareness + dt / (0.38 + g.id * 0.055));
     if (previous < 1 && g.awareness >= 1) {
       g.startle = 0.48;
       g.alert = true;

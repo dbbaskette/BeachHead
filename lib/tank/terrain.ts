@@ -1,6 +1,6 @@
 import * as T from 'three';
 import { consolidateTank, type TankArt } from './art';
-import type { Cover } from './map';
+import { CRATERS, type Cover } from './map';
 
 const smooth = (a: number, b: number, x: number) => {
   const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
@@ -102,6 +102,9 @@ export function buildTerrain(
   const stone = paving(a);
   ground.onBeforeCompile = (shader) => {
     shader.uniforms.paving = { value: stone };
+    shader.uniforms.craters = {
+      value: CRATERS.map(([x, z, r]) => new T.Vector3(x, z, r)),
+    };
     shader.vertexShader = 'varying vec2 terrainXZ;\n' + shader.vertexShader;
     shader.vertexShader = shader.vertexShader.replace(
       '#include <begin_vertex>',
@@ -111,6 +114,7 @@ export function buildTerrain(
       `
       varying vec2 terrainXZ;
       uniform sampler2D paving;
+      uniform vec3 craters[${CRATERS.length}];
       float thash(vec2 p) { return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
       float tnoise(vec2 p) {
         vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
@@ -128,17 +132,40 @@ export function buildTerrain(
       high=min(high,rect(p,vec2(-22,-280),vec2(27.5,8)));
       high=min(high,rect(p,vec2(0,-299),vec2(23,14.5)));
       float lane=min(rect(p,vec2(-44,-144),vec2(6,135)),rect(p,vec2(-22,-18),vec2(27.5,6)));
+      lane=min(lane,rect(p,vec2(0,-368),vec2(5.2,31)));
       float edge=(grain-.5)*1.25+(broad-.5)*1.1;
       float cobble=1.0-smoothstep(-.7,1.1,high+edge);
       float road=1.0-smoothstep(-.8,2.8,min(high,lane)+edge);
       vec3 soil=texture2D(map,vMapUv).rgb;
-      vec3 grass=mix(vec3(.14,.185,.085),vec3(.29,.31,.155),broad);
+      // Patchwork of small Norman fields: pasture, ripening wheat, clover and plough.
+      vec2 q=p+vec2(tnoise(p*.021)*16.0,tnoise(p*.021+7.3)*16.0);
+      vec2 plot=vec2(54.0,43.0);
+      vec2 cell=floor(q/plot), inCell=fract(q/plot);
+      float crop=thash(cell+3.1);
+      float border=min(min(inCell.x,1.0-inCell.x)*plot.x,min(inCell.y,1.0-inCell.y)*plot.y);
+      float fields=clamp(smoothstep(36.0,46.0,p.x)+1.0-smoothstep(-86.0,-78.0,p.x)
+        +smoothstep(26.0,38.0,p.y)+1.0-smoothstep(-392.0,-380.0,p.y),0.0,1.0);
+      vec3 pasture=mix(vec3(.13,.18,.078),vec3(.30,.33,.15),broad);
+      pasture=mix(pasture,vec3(.33,.34,.16),smoothstep(.62,.8,tnoise(p*.19))*.5);
+      vec3 wheat=mix(vec3(.40,.34,.15),vec3(.56,.48,.22),grain)*(.9+.1*sin(q.y*2.1));
+      vec3 clover=mix(vec3(.10,.16,.075),vec3(.19,.26,.11),grain);
+      vec3 plough=mix(vec3(.19,.145,.095),vec3(.30,.23,.15),fine)*(.8+.2*sin(q.x*2.6+cell.y));
+      vec3 sown=crop<.36?pasture:crop<.6?wheat:crop<.82?clover:plough;
+      sown*=mix(.66,1.0,smoothstep(0.0,2.4,border));
+      vec3 grass=mix(pasture,sown,fields);
       vec3 earth=mix(vec3(.15,.12,.078),vec3(.31,.265,.17),grain);
       vec3 stones=texture2D(paving,p*.42).rgb;
       stones*=mix(.68,1.0,broad);
       vec3 base=mix(grass,earth,road);
       base*=mix(vec3(.8),soil*1.6,.55);
+      // Years of carts and a week of armour: wheel lanes, mud drift and oil on the setts.
+      float wheels=exp(-pow((abs(p.x)-1.7)*1.3,2.0))*(1.0-smoothstep(-1.0,.5,rect(p,vec2(0,-133),vec2(7.5,161))));
+      float mud=smoothstep(.5,.78,tnoise(p*.13+3.0)+(broad-.5)*.3)*.62;
+      stones=mix(stones,earth*1.25,mud);
+      stones*=1.0-wheels*.22;
       base=mix(base,stones*.73,cobble);
+      float worn=(1.0-smoothstep(1.0,6.5,min(high,lane)))*(1.0-road)*smoothstep(.35,.7,grain);
+      base=mix(base,earth*.8,worn*.55);
       float ruts=exp(-pow((abs(p.x+44.0)-1.65)*2.0,2.0));
       float rutMask=ruts*(1.0-smoothstep(-1.0,1.0,lane));
       base*=1.0-rutMask*.30;
@@ -147,6 +174,14 @@ export function buildTerrain(
       scars+=exp(-dot((p-vec2(-10,-159))/vec2(3,4),(p-vec2(-10,-159))/vec2(3,4)));
       scars+=exp(-dot((p-vec2(16,-287))/vec2(4,3),(p-vec2(16,-287))/vec2(4,3)));
       base=mix(base,vec3(.065,.057,.044),clamp(scars*(.6+grain*.3),0.0,.8));
+      // Shell holes from the naval bombardment: scorched bowl, pale thrown-earth rim.
+      for(int i=0;i<${CRATERS.length};i++){
+        float cd=length(p-craters[i].xy)/craters[i].z+(grain-.5)*.22;
+        float bowl=1.0-smoothstep(.5,1.0,cd);
+        float lip=smoothstep(.8,1.05,cd)*(1.0-smoothstep(1.05,1.9,cd));
+        base=mix(base,vec3(.07,.06,.05)+fine*.03,bowl*.88);
+        base=mix(base,vec3(.33,.27,.18),lip*.6);
+      }
       diffuseColor.rgb*=base*(.94+fine*.12);
     `,
     );
@@ -174,7 +209,7 @@ export function buildTerrain(
     `,
     );
   };
-  ground.customProgramCacheKey = () => 'breakout-terrain-v2';
+  ground.customProgramCacheKey = () => 'breakout-terrain-v3';
   for (const [zMin, zMax, zSegs] of GROUND_BANDS) {
     const geometry = a.geo(
       new T.PlaneGeometry(1200, zMax - zMin, touch ? 120 : 200, zSegs),

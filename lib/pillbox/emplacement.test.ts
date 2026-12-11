@@ -2,11 +2,17 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { aimPillbox, createPillboxBattle, stepPillbox } from './simulation';
 import { chooseSupplies } from './combat-actions';
-import { updateInfantryTactics } from './squad-tactics';
+import {
+  MG_TEAM_INTERVAL,
+  MORTAR_INTERVAL,
+  mgTeamDamage,
+  updateInfantryTactics,
+} from './squad-tactics';
 import { BEACH_OBSTACLES } from './navigation';
 import { terrainBlocksShot } from './terrain';
 import {
   LANES,
+  MORTAR_DAMAGE,
   WAVE_COUNTS,
   type Infantry,
   type PillboxBattle,
@@ -115,9 +121,12 @@ for (const [wave, role] of CREWS) {
       for (const e of stepPillbox(b, DT, false))
         if (e.type === (role === 'mortar' ? 'mortar-launch' : 'enemy-fire'))
           fired.push(b.time - from);
+    // Two shells land inside the window; four machine-gun bursts strike the slit.
     const [delay, every, damage] =
-      role === 'mortar' ? [7.5, 8, 18] : [5, 5, 12];
-    assert.equal(fired.length, role === 'mortar' ? 3 : 4);
+      role === 'mortar'
+        ? [7.5, MORTAR_INTERVAL, 2 * MORTAR_DAMAGE]
+        : [5, MG_TEAM_INTERVAL, 4 * mgTeamDamage(wave)];
+    assert.equal(fired.length, role === 'mortar' ? 2 : 4);
     fired.forEach((at, i) => assert.ok(Math.abs(at - delay - every * i) < 0.1));
     assert.equal(b.health, 100 - damage);
     assert.equal(where(crew), site);

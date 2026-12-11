@@ -1,7 +1,16 @@
 import { assetUrl } from '../asset-url';
 import type { AirBattle, AirEvent } from './types';
-type Sound = 'gun' | 'blast' | 'water' | 'damage' | 'release';
-const files: Record<Exclude<Sound, 'release'>, string> = {
+type Sampled = 'gun' | 'blast' | 'water' | 'damage';
+type Sound =
+  | Sampled
+  | 'release'
+  | 'whistle'
+  | 'tick'
+  | 'lock'
+  | 'warn'
+  | 'boom'
+  | 'rearm';
+const files: Record<Sampled, string> = {
   gun: 'pillbox-machine-gun-fire.mp3',
   blast: 'naval-ship-impact.mp3',
   water: 'naval-water-splash.mp3',
@@ -24,6 +33,7 @@ export class AirAudio {
   private paused = true;
   private muted = false;
   private gunAt = -1;
+  private hitAt = -1;
   preload() {
     if (this.loading) return this.loading;
     this.loading = Promise.all(
@@ -91,6 +101,79 @@ export class AirAudio {
             ((seed / 4294967296) * 2 - 1) * Math.exp(-t * 40) * 0.2;
         }
         this.buffers.set('release', release);
+        // Short synthesized cues: no asset to fetch, and they stay crisp on phone speakers.
+        const synth = (
+          kind: Sound,
+          seconds: number,
+          sample: (t: number, noise: number, u: number) => number,
+        ) => {
+          const buffer = c.createBuffer(
+              1,
+              Math.ceil(c.sampleRate * seconds),
+              c.sampleRate,
+            ),
+            out = buffer.getChannelData(0);
+          for (let i = 0; i < out.length; i++) {
+            seed = (seed * 1664525 + 1013904223) >>> 0;
+            const t = i / c.sampleRate;
+            out[i] = sample(t, (seed / 4294967296) * 2 - 1, t / seconds);
+          }
+          this.buffers.set(kind, buffer);
+        };
+        const tau = Math.PI * 2;
+        // Falling bomb: a whistle that drops in pitch and swells until impact.
+        synth('whistle', 3.6, (t, n, u) => {
+          const phase = tau * (1500 * t - (950 * t * t) / 7.2);
+          return (
+            (Math.sin(phase) * 0.16 + Math.sin(phase * 2.01) * 0.04 + n * 0.02) *
+            Math.min(1, u * 4) *
+            (0.25 + 0.75 * u) *
+            Math.min(1, (1 - u) * 30)
+          );
+        });
+        synth(
+          'tick',
+          0.05,
+          (t, n) =>
+            (Math.sin(tau * 2100 * t) * 0.3 + n * 0.25) * Math.exp(-t * 90),
+        );
+        synth('lock', 0.16, (t) => {
+          const second = t > 0.075;
+          const local = second ? t - 0.075 : t;
+          return (
+            Math.sin(tau * (second ? 1320 : 990) * t) *
+            0.2 *
+            Math.min(1, local * 400) *
+            Math.exp(-local * 22)
+          );
+        });
+        synth('warn', 0.34, (t, _n, u) => {
+          const pulse = u < 0.5 ? u * 2 : (u - 0.5) * 2;
+          return (
+            Math.sign(Math.sin(tau * 620 * t)) *
+            0.07 *
+            Math.sin(Math.PI * pulse) +
+            Math.sin(tau * 620 * t) * 0.12 * Math.sin(Math.PI * pulse)
+          );
+        });
+        let rumble = 0;
+        synth('boom', 1.7, (t, n) => {
+          rumble = rumble * 0.93 + n * 0.07;
+          return (
+            Math.sin(tau * (62 - 24 * Math.min(1, t)) * t) *
+              0.75 *
+              Math.exp(-t * 3.2) +
+            rumble * 2.6 * Math.exp(-t * 2.4) +
+            n * 0.3 * Math.exp(-t * 26)
+          );
+        });
+        synth(
+          'rearm',
+          0.2,
+          (t, n) =>
+            (Math.sin(tau * 190 * t) * 0.4 + n * 0.35) *
+            (Math.exp(-t * 45) + 0.7 * Math.exp(-Math.abs(t - 0.09) * 60)),
+        );
         this.fallback = c.createBuffer(1, c.sampleRate * 0.65, c.sampleRate);
         const d = this.fallback.getChannelData(0);
         for (let i = 0; i < d.length; i++) {
@@ -151,7 +234,7 @@ export class AirAudio {
     }
     this.voices.clear();
   }
-  private play(kind: Sound, pan = 0, gain = 1) {
+  private play(kind: Sound, pan = 0, gain = 1, rate = 1) {
     const c = this.context;
     if (
       !c ||
@@ -162,7 +245,7 @@ export class AirAudio {
       c.state !== 'running'
     )
       return;
-    if (this.voices.size >= 12) {
+    if (this.voices.size >= 16) {
       const oldest = this.voices.values().next().value!;
       oldest.stop();
       this.voices.delete(oldest);
@@ -171,6 +254,7 @@ export class AirAudio {
       volume = c.createGain(),
       panner = c.createStereoPanner();
     source.buffer = this.buffers.get(kind) ?? this.fallback;
+    source.playbackRate.value = rate;
     volume.gain.value = gain;
     panner.pan.value = Math.max(-1, Math.min(1, pan));
     source.connect(volume).connect(panner).connect(this.master);
@@ -183,31 +267,55 @@ export class AirAudio {
     };
     source.start();
   }
+  /** The bomb ring has just closed on a target. */
+  lock() {
+    this.play('lock', 0, 0.8);
+  }
   event(e: AirEvent, b: AirBattle) {
+    const pan = (x: number) => (x - b.aircraft.position.x) / 400;
     if (e.type === 'guns' && b.time - this.gunAt > 0.1) {
       this.gunAt = b.time;
-      this.play('gun', -0.3, 0.44);
-      this.play('gun', 0.3, 0.44);
-    } else if (e.type === 'impact' && e.bomb)
-      this.play(
-        e.water ? 'water' : 'blast',
-        (e.position.x - b.aircraft.position.x) / 400,
-        0.75,
-      );
+      this.play('gun', -0.3, 0.4);
+      this.play('gun', 0.3, 0.4);
+    } else if (e.type === 'impact' && e.bomb) {
+      this.play(e.water ? 'water' : 'blast', pan(e.position.x), 0.8);
+      this.play('boom', pan(e.position.x), e.water ? 0.45 : 0.9);
+    } else if (e.type === 'hit' && b.time - this.hitAt > 0.07) {
+      this.hitAt = b.time;
+      this.play('tick', pan(e.position.x), 0.55, 0.9 + (b.hits % 5) * 0.05);
+    } else if (e.type === 'destroyed') {
+      this.play('blast', pan(e.position.x), 0.7, 0.82);
+      this.play('boom', pan(e.position.x), e.kind === 'command' ? 1.1 : 0.75);
+    } else if (e.type === 'flak')
+      this.play('warn', pan(e.position.x) * 0.6, 0.5);
     else if (e.type === 'flak-burst')
-      this.play('blast', (e.position.x - b.aircraft.position.x) / 400, 0.3);
+      this.play(
+        'blast',
+        pan(e.position.x),
+        e.near ? 0.5 : 0.2,
+        e.near ? 1.25 : 1.4,
+      );
     else if (e.type === 'damage') this.play('damage', 0, 0.75);
-    else if (e.type === 'bomb-release') this.play('release', 0, 0.7);
+    else if (e.type === 'rearm') this.play('rearm', 0, 0.7);
+    else if (e.type === 'bomb-release') {
+      this.play('release', 0, 0.7);
+      this.play('whistle', 0, 0.55, 3.6 / Math.max(2, this.fall));
+    }
   }
+  /** Seconds a bomb released now would take to land; tunes the whistle to end on impact. */
+  fall = 3.8;
   update(b: AirBattle) {
+    this.fall = Math.sqrt((2 * Math.max(1, b.aircraft.position.y)) / 9.81);
     if (this.context && this.engine) {
+      // The engine note rises as the aircraft is thrown into a bank.
+      const effort = Math.min(1, Math.abs(b.aircraft.lateralSpeed) / 60);
       this.engine.playbackRate.setTargetAtTime(
-        1 + b.aircraft.velocity.y * 0.003,
+        1 + effort * 0.09 + b.aircraft.velocity.y * 0.003,
         this.context.currentTime,
         0.15,
       );
       this.engineGain?.gain.setTargetAtTime(
-        b.health < 30 ? 0.24 : 0.32,
+        (b.health < 30 ? 0.24 : 0.3) + effort * 0.05,
         this.context.currentTime,
         0.2,
       );
@@ -216,6 +324,7 @@ export class AirAudio {
   reset() {
     this.stopVoices();
     this.gunAt = -1;
+    this.hitAt = -1;
   }
   get count() {
     return this.voices.size;

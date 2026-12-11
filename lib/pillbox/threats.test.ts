@@ -7,6 +7,7 @@ import {
   jeepRoute,
 } from './simulation';
 import { BEACH_OBSTACLES, clearSegment } from './navigation';
+import { GRENADE_DAMAGE, GRENADE_WINDUP } from './types';
 function battle() {
   const b = createPillboxBattle();
   b.status = 'playing';
@@ -75,6 +76,7 @@ void test('wind-up can be interrupted, but a released grenade still hits after i
   delete s.landingCraftId;
   s.x = 0;
   s.z = -30;
+  s.grenadeState = 'ready';
   stepPillbox(b, 0.5, false);
   assert.equal(s.grenadeState, 'windup');
   assert.equal(b.health, 100);
@@ -93,12 +95,13 @@ void test('wind-up can be interrupted, but a released grenade still hits after i
   delete thrower.landingCraftId;
   thrower.x = 0;
   thrower.z = -30;
-  advance(c, 1.5);
+  thrower.grenadeState = 'ready';
+  advance(c, GRENADE_WINDUP + 0.1);
   assert.equal(c.grenades.length, 1);
   aimPillbox(c, thrower.x, thrower.z);
   stepPillbox(c, 0.01, true);
   advance(c, 2.3);
-  assert.equal(c.health, 88);
+  assert.equal(c.health, 100 - GRENADE_DAMAGE);
   assert.equal(c.grenades.length, 0);
 });
 void test('pending jeeps and airborne grenades prevent premature victory and pause freezes threats', () => {
@@ -120,5 +123,5 @@ void test('pending jeeps and airborne grenades prevent premature victory and pau
   b.status = 'playing';
   advance(b, 3);
   assert.equal(b.status, 'won');
-  assert.equal(b.health, 88);
+  assert.equal(b.health, 100 - GRENADE_DAMAGE);
 });

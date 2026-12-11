@@ -7,10 +7,19 @@ import {
   aimTank,
   damagePlayer,
   segmentBox,
+  objectivePoint,
+  relativeBearing,
+  debrief,
+  COUNTERATTACK_AT,
+  HOLD_TIME,
+  CANNON_RELOAD,
+  KILL_SCORE,
   type TankState,
+  type TankEvent,
   type TankInput,
 } from './simulation';
 import { FlakControls } from '../flak/controls';
+import { BRIDGE } from './map';
 const active = () => {
   const s = createTank();
   s.status = 'playing';
@@ -23,6 +32,19 @@ function advance(
 ) {
   for (let t = 0; t < seconds; t += 1 / 60)
     stepTank(s, 1 / 60, { ...emptyTankInput(), ...input });
+}
+/** Like `advance`, but keeps every event: the step clears its queue each call. */
+function collect(
+  s: TankState,
+  seconds: number,
+  input: Partial<TankInput> = {},
+) {
+  const events: TankEvent[] = [];
+  for (let t = 0; t < seconds; t += 1 / 60) {
+    stepTank(s, 1 / 60, { ...emptyTankInput(), ...input });
+    events.push(...s.events);
+  }
+  return events;
 }
 function aimAt(s: TankState, x: number, y: number, z: number) {
   const d = Math.hypot(x - s.x, z - s.z);
@@ -204,12 +226,34 @@ void test('destroying the demolition post, reaching the square and clearing the 
   advance(s, 5, { fire: true });
   assert.ok(post.health <= 0);
   assert.equal(s.phase, 'hold');
-  assert.ok(s.enemies.filter((e) => e.reserve).every((e) => e.active));
-  for (const e of s.enemies.filter((e) => e.reserve)) {
+  const wave = (n: number) =>
+    s.enemies.filter((e) => e.reserve && (e.wave ?? 1) === n);
+  assert.ok(wave(1).length > 0 && wave(2).length > 0);
+  assert.ok(wave(1).every((e) => e.active));
+  // The counterattack is held back until the square has been contested for a while.
+  assert.ok(wave(2).every((e) => !e.active));
+  for (const e of wave(1)) {
     aimAt(s, e.x, e.y, e.z);
     advance(s, 8, { fire: true });
   }
-  advance(s, 42, { repair: true });
+  assert.ok(wave(1).every((e) => e.health <= 0));
+  for (const e of wave(2)) e.active = false;
+  s.hold = COUNTERATTACK_AT - 0.5;
+  const alarm = collect(s, 1);
+  assert.ok(wave(2).every((e) => e.active));
+  assert.ok(alarm.some((e) => e.kind === 'wave' && e.strength === 2));
+  // Time alone does not win while the counterattack still stands.
+  s.hold = HOLD_TIME - 0.2;
+  advance(s, 0.5);
+  assert.equal(s.hold, HOLD_TIME);
+  assert.equal(s.status, 'playing');
+  for (const e of wave(2)) {
+    s.health = 100;
+    aimAt(s, e.x, e.y, e.z);
+    advance(s, 12, { fire: true });
+  }
+  assert.ok(wave(2).every((e) => e.health <= 0));
+  advance(s, 0.5);
   assert.equal(s.status, 'won');
   assert.ok(s.health > 0);
 });
@@ -281,4 +325,105 @@ void test('a complete high-street breakout can be won using driving, aiming, fir
   assert.ok(s.health > 0);
   assert.ok(s.kills >= 9);
   assert.ok(maxShells < 80);
+});
+
+void test('driving over street furniture flattens it once, scores it and reports its material', () => {
+  const s = active();
+  s.cover = [];
+  s.enemies = s.enemies.filter((e) => e.kind === 'demolition');
+  const lamp = s.props.find((p) => p.kind === 'lamp')!;
+  s.x = lamp.x;
+  s.z = lamp.z + 6;
+  // Parked beside a prop does nothing: it takes a moving hull to crush it.
+  advance(s, 0.5);
+  assert.equal(lamp.crushed, false);
+  const seen = collect(s, 3, { drive: 1 });
+  assert.equal(lamp.crushed, true);
+  const crushes = seen.filter(
+    (e) => e.kind === 'crush' && e.propId === lamp.id,
+  );
+  assert.equal(crushes.length, 1);
+  assert.equal(crushes[0].surface, 'metal');
+  assert.ok(s.stats.crushed >= 1 && s.score >= 5);
+  for (const p of createTank().props) {
+    // Nothing is scattered where the tank spawns or inside a building.
+    assert.ok(Math.hypot(p.x, p.z - 18) > 6, `${p.kind} blocks the start`);
+    assert.equal(p.crushed, false);
+  }
+});
+
+void test('rockets only break a track from the flank and every hit reports where it came from', () => {
+  const s = active();
+  damagePlayer(s, 20, { x: 0, y: 1, z: -60 }, 'rocket');
+  assert.equal(s.track, 0);
+  const front = s.events.find((e) => e.kind === 'damage')!;
+  assert.ok(Math.abs(front.bearing!) < 1e-6);
+  assert.equal(front.source, 'rocket');
+  damagePlayer(s, 20, { x: 40, y: 1, z: 18 }, 'rocket');
+  assert.equal(s.track, 1);
+  const flank = s.events.filter((e) => e.kind === 'damage')[1];
+  assert.ok(Math.abs(flank.bearing! - Math.PI / 2) < 1e-6);
+  assert.equal(s.stats.hitsTaken, 2);
+  assert.ok(s.stats.damageTaken > 0);
+  // A broken track slows the tank but no longer strands it.
+  advance(s, 4, { drive: 1 });
+  assert.ok(s.z < 16, 'limping tank still makes headway');
+});
+
+void test('objective cue points at the post, then the square, then the nearest holdout', () => {
+  const s = active();
+  const post = s.enemies.find((e) => e.kind === 'demolition')!;
+  assert.deepEqual(objectivePoint(s), { x: post.x, y: post.y, z: post.z });
+  // Hull heading does not matter: the cue is relative to where the gunner looks.
+  s.turret = 0;
+  assert.ok(Math.abs(relativeBearing(s, { x: s.x, z: s.z - 50 })) < 1e-6);
+  assert.ok(relativeBearing(s, { x: s.x + 50, z: s.z }) > 1.5);
+  assert.ok(relativeBearing(s, { x: s.x - 50, z: s.z }) < -1.5);
+  s.turret = Math.PI / 2;
+  assert.ok(Math.abs(relativeBearing(s, { x: s.x + 50, z: s.z })) < 1e-6);
+  s.phase = 'hold';
+  const square = objectivePoint(s);
+  assert.deepEqual([square.x, square.z], [BRIDGE.x, BRIDGE.z]);
+  s.x = square.x;
+  s.z = square.z;
+  const reserve = s.enemies.find((e) => e.reserve)!;
+  reserve.active = true;
+  for (const e of s.enemies) if (e !== reserve) e.health = 0;
+  const target = objectivePoint(s);
+  assert.equal(target.x, reserve.x);
+  assert.equal(target.z, reserve.z);
+});
+
+void test('kills score by threat, hits are confirmed, the loader reports ready and the debrief awards a medal', () => {
+  const s = active();
+  s.cover = [];
+  const crew = s.enemies.find((e) => e.kind === 'rocket')!;
+  s.enemies = [crew, s.enemies.find((e) => e.kind === 'demolition')!];
+  s.x = crew.x;
+  s.z = crew.z + 40;
+  aimAt(s, crew.x, crew.y, crew.z);
+  const shot = collect(s, 1, { fire: true });
+  const hit = shot.find((e) => e.target === 'rocket');
+  assert.ok(hit, 'the strike names what it hit');
+  assert.equal(hit.kill, true);
+  assert.equal(hit.enemyId, crew.id);
+  assert.equal(s.score, KILL_SCORE.rocket);
+  assert.equal(s.stats.shots, 1);
+  assert.equal(s.stats.hits, 1);
+  assert.ok(s.reload > 0 && s.loading);
+  const loading = collect(s, CANNON_RELOAD);
+  assert.equal(loading.filter((e) => e.kind === 'reloaded').length, 1);
+  assert.equal(debrief(s).medal, '', 'no decoration before the bridge is held');
+  s.status = 'won';
+  s.time = 150;
+  s.score = 5000;
+  const best = debrief(s);
+  assert.equal(best.accuracy, 1);
+  assert.equal(best.medal, 'Distinguished Service Cross');
+  s.health = 20;
+  assert.equal(debrief(s).medal, 'Silver Star');
+  s.score = 0;
+  s.time = 400;
+  s.stats.hits = 0;
+  assert.equal(debrief(s).medal, 'Combat Infantryman Badge');
 });

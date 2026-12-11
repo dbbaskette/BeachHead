@@ -9,11 +9,26 @@ import {
   gunSolutions,
   predictImpact,
   projectilePoint,
+  bombLock,
   releaseBomb,
 } from './weapons';
-import { CORRIDOR, GUNS, RACKS, hardpoint, steerRelative } from './flight';
+import {
+  BOMBS_PER_PASS,
+  CORRIDOR,
+  CRUISE_ALTITUDE,
+  GUNS,
+  RACKS,
+  hardpoint,
+  steerRelative,
+} from './flight';
 import { AirArt, makeAirframe } from './art';
-import { bombBlast, damageTarget, makeTarget, terrainHeight } from './targets';
+import {
+  STREAK_SECONDS,
+  bombBlast,
+  damageTarget,
+  makeTarget,
+  terrainHeight,
+} from './targets';
 
 void test('flight is bounded, finite, freezes, and repeat starts have independent state', () => {
   const b = startAirBattle();
@@ -26,7 +41,7 @@ void test('flight is bounded, finite, freezes, and repeat starts have independen
   stepAir(b, { x: -1, y: 1, fire: true, bomb: true }, 0.05);
   assert.equal(JSON.stringify(b), before);
   const next = startAirBattle();
-  assert.equal(next.bombs, 6);
+  assert.equal(next.bombs, BOMBS_PER_PASS);
   assert.equal(next.time, 0);
   assert.notEqual(next.targets[0], b.targets[0]);
 });
@@ -72,13 +87,13 @@ void test('held bombs release once, alternate actual racks, and ignore subsequen
   const origin = { ...p.origin },
     velocity = { ...p.velocity };
   for (let i = 0; i < 50; i++) stepAir(b, { ...NEUTRAL, bomb: true });
-  assert.equal(b.bombs, 5);
+  assert.equal(b.bombs, BOMBS_PER_PASS - 1);
   steerRelative(b, 80, 60);
   assert.deepEqual(p.origin, origin);
   assert.deepEqual(p.velocity, velocity);
   stepAir(b, NEUTRAL);
   stepAir(b, { ...NEUTRAL, bomb: true });
-  assert.equal(b.bombs, 4);
+  assert.equal(b.bombs, BOMBS_PER_PASS - 2);
   assert.equal(b.projectiles.filter((p) => p.kind === 'bomb')[1].rack, 1);
   b.phase = 'turn';
   b.bombCooldown = 0;
@@ -147,7 +162,11 @@ void test('flak commits its endpoint, allows evasion, and destroyed batteries st
   const point = { ...b.flak[0].end };
   damageTarget(b, t, 100, []);
   for (let i = 0; i < 145; i++) stepAir(b, { ...NEUTRAL, x: 1 });
-  assert.deepEqual(point, { x: -170, y: 85, z: 1690 - 65 / 60 - 65 * 2.35 });
+  assert.deepEqual(point, {
+    x: -170,
+    y: CRUISE_ALTITUDE,
+    z: 1690 - 65 / 60 - 65 * 2.35,
+  });
   assert.equal(b.health, 100);
   assert.equal(b.flak.length, 0);
 });
@@ -195,4 +214,75 @@ void test('unattended mission loses and a surviving aircraft cannot win with an 
   stepAir(miss);
   assert.equal(miss.status, 'lost');
   assert.match(miss.outcome, /transport escaped/);
+});
+
+void test('pointed aim steers the aircraft, converges the guns and snaps to a nearby target', () => {
+  const b = startAirBattle();
+  b.phase = 'attack';
+  const f = b.aircraft,
+    target = makeTarget('craft', 'c', f.position.x + 30, f.position.z - 300);
+  target.velocity.x = 0;
+  b.targets = [target];
+  // An aim a few metres off the hull still locks on; the guns then converge there.
+  stepAir(b, {
+    ...NEUTRAL,
+    aim: { x: target.position.x + 20, z: target.position.z, assist: 16 },
+  });
+  assert.equal(f.locked, 'c');
+  assert.ok(f.aim);
+  const shots = gunSolutions(f, f.aim);
+  for (const shot of shots) {
+    const flight =
+        Math.abs(f.aim.z - shot.origin.z) / Math.abs(shot.velocity.z),
+      x = shot.origin.x + shot.velocity.x * flight;
+    assert.ok(Math.abs(x - f.aim.x) < 1.5);
+  }
+  const start = f.position.x;
+  for (let i = 0; i < 120; i++)
+    stepAir(b, {
+      ...NEUTRAL,
+      aim: { x: start + 60, z: f.position.z - 300, assist: 0 },
+    });
+  assert.ok(f.position.x > start + 20, 'the aircraft slides toward the sight');
+  assert.ok(Math.abs(f.position.y - CRUISE_ALTITUDE) < 0.01);
+  // With no pointer the legacy stick still works and the lock clears.
+  stepAir(b, NEUTRAL);
+  assert.equal(f.locked, null);
+});
+
+void test('the bomb sight locks inside its ring, streaks pay more, and each pass rearms', () => {
+  const near = makeTarget('craft', 'near', -400, 0),
+    far = makeTarget('craft', 'far', -200, 0);
+  near.velocity.x = far.velocity.x = 0;
+  assert.equal(bombLock([near, far], { x: -370, y: 0, z: 0 }, 0)?.id, 'near');
+  assert.equal(bombLock([far], { x: -370, y: 0, z: 0 }, 0), null);
+  near.health = 0;
+  assert.equal(bombLock([near], { x: -400, y: 0, z: 0 }, 0), null);
+
+  const b = startAirBattle();
+  b.time = 10;
+  const first = makeTarget('truck', 'a', 0, 0),
+    second = makeTarget('truck', 'b', 0, 0),
+    events: Parameters<typeof damageTarget>[3] = [];
+  b.targets = [first, second];
+  damageTarget(b, first, 999, events);
+  b.time += STREAK_SECONDS - 1;
+  damageTarget(b, second, 999, events);
+  assert.equal(b.streak, 2);
+  assert.equal(b.score, 80 + 100);
+  b.time += STREAK_SECONDS + 1;
+  const third = makeTarget('truck', 'c', 0, 0);
+  damageTarget(b, third, 999, events);
+  assert.equal(b.streak, 1);
+  assert.equal(b.bestStreak, 2);
+
+  const pass = startAirBattle();
+  pass.phase = 'turn';
+  pass.bombs = 0;
+  let rearmed = false;
+  for (let i = 0; i < 3600 && pass.phase === 'turn'; i++)
+    rearmed ||= stepAir(pass).some((event) => event.type === 'rearm');
+  assert.equal(pass.phase === 'turn', false);
+  assert.equal(pass.bombs, BOMBS_PER_PASS);
+  assert.ok(rearmed);
 });

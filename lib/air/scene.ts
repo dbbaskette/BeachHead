@@ -9,6 +9,9 @@ import { ShellSplashVisuals } from '../naval/shell-splashes';
 import { AirEffects } from './effects';
 import { makeCoastalAtmosphere } from './coastal-atmosphere';
 import { placePilotCamera } from './pilot-view';
+import { makeChasePlane } from './chase-plane';
+import { terrainHeight } from './targets';
+import { GRAVITY, LOCK_RADIUS, bombLock } from './weapons';
 import { createBloomComposer } from '../post-processing';
 import { TracerPool, createBombGeometry } from '../vfx';
 import {
@@ -17,10 +20,40 @@ import {
   predictImpact,
   projectilePoint,
 } from './weapons';
+
+export type AirView = 'chase' | 'cockpit';
+const MAX_WARNINGS = 8;
+
+function ringTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 128;
+  const c = canvas.getContext('2d')!;
+  c.fillStyle = 'rgba(255,255,255,0.16)';
+  c.beginPath();
+  c.arc(64, 64, 59, 0, Math.PI * 2);
+  c.fill();
+  c.strokeStyle = '#ffffff';
+  c.lineWidth = 6;
+  c.setLineDash([22, 10]);
+  c.beginPath();
+  c.arc(64, 64, 59, 0, Math.PI * 2);
+  c.stroke();
+  c.setLineDash([]);
+  c.lineWidth = 5;
+  c.beginPath();
+  c.moveTo(52, 52);
+  c.lineTo(76, 76);
+  c.moveTo(76, 52);
+  c.lineTo(52, 76);
+  c.stroke();
+  return new THREE.CanvasTexture(canvas);
+}
 import { TOUCH_LAYOUT_QUERY } from '../touch-input';
+import { RAMP_CLOSED, RAMP_OPEN } from './landing-craft';
 import type { AirBattle, AirEvent, AirTarget, Vec3 } from './types';
 
 const WATER_KINDS = new Set(['craft', 'carrier', 'command']);
+const CHARRED = new THREE.Color('#282c29');
 const FRAME_RING_CAPACITY = 10000;
 
 export class AirScene {
@@ -30,6 +63,24 @@ export class AirScene {
   private camera = new THREE.PerspectiveCamera(64, 1, 0.12, 14000);
   private art = new AirArt();
   private aircraft = makeAirframe(this.art);
+  private chase = makeChasePlane(this.art);
+  /** Chase is the default: it shows the whole approach instead of a canopy frame. */
+  view: AirView = 'chase';
+  private anchor = new THREE.Vector3();
+  private anchored = false;
+  private look = new THREE.Vector3();
+  private ray = new THREE.Raycaster();
+  private ndc = new THREE.Vector2();
+  private picked = new THREE.Vector3();
+  private bombRing: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
+  private warnings: THREE.Mesh<
+    THREE.BufferGeometry,
+    THREE.MeshBasicMaterial
+  >[] = [];
+  private warningMap = ringTexture();
+  private trailTime = 0;
+  /** Target a bomb released this instant would catch. */
+  bombTarget: string | null = null;
   private coast = makeCoast(this.art);
   private atmosphere = makeCoastalAtmosphere(this.art);
   private sun = new THREE.DirectionalLight('#ffe5bd', 2.8);
@@ -104,8 +155,56 @@ export class AirScene {
       this.coast,
       this.atmosphere.root,
       this.aircraft.root,
+      this.chase.root,
       this.bombs,
     );
+    // Ground ring the size of a bomb's certain-kill radius, drawn over waves and dunes.
+    const ringGeometry = this.art.geo(new THREE.RingGeometry(0.93, 1, 72));
+    ringGeometry.rotateX(-Math.PI / 2);
+    const ringMaterial = new THREE.MeshBasicMaterial({
+      color: '#ffd27a',
+      transparent: true,
+      opacity: 0.85,
+      depthTest: false,
+      depthWrite: false,
+      fog: false,
+      side: THREE.DoubleSide,
+    });
+    this.art.materials.add(ringMaterial);
+    this.bombRing = new THREE.Mesh(ringGeometry, ringMaterial);
+    this.bombRing.renderOrder = 9;
+    this.bombRing.visible = false;
+    const pip = new THREE.Mesh(
+      this.art.geo(new THREE.CircleGeometry(0.07, 20).rotateX(-Math.PI / 2)),
+      ringMaterial,
+    );
+    pip.renderOrder = 9;
+    this.bombRing.add(pip);
+    this.scene.add(this.bombRing);
+    this.art.textures.add(this.warningMap);
+    // Flat discs at flight level: the aircraft only slides sideways, so a
+    // horizontal danger zone reads as "steer around this" without filling the view.
+    const warningGeometry = this.art.geo(
+      new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
+    );
+    for (let i = 0; i < MAX_WARNINGS; i++) {
+      const material = new THREE.MeshBasicMaterial({
+        map: this.warningMap,
+        color: '#ff5a3c',
+        transparent: true,
+        opacity: 0,
+        depthTest: false,
+        depthWrite: false,
+        fog: false,
+        side: THREE.DoubleSide,
+      });
+      this.art.materials.add(material);
+      const sprite = new THREE.Mesh(warningGeometry, material);
+      sprite.visible = false;
+      sprite.renderOrder = 8;
+      this.warnings.push(sprite);
+      this.scene.add(sprite);
+    }
     this.scene.fog = new THREE.FogExp2('#b0c4c6', 0.00017);
     this.scene.add(new THREE.HemisphereLight('#d4e4e4', '#5d6652', 0.85));
     const sun = this.sun;
@@ -150,12 +249,89 @@ export class AirScene {
     this.width = this.host.clientWidth;
     this.height = this.host.clientHeight;
     this.camera.aspect = this.width / Math.max(1, this.height);
-    this.camera.fov = this.camera.aspect < 1 ? 70 : 64;
+    this.applyLens();
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(this.width, this.height);
     this.post?.setSize(this.width, this.height);
     this.predictTime = -1;
     this.onResize?.();
+  }
+  private applyLens() {
+    const portrait = this.camera.aspect < 1;
+    this.camera.fov =
+      this.view === 'cockpit' ? (portrait ? 70 : 64) : portrait ? 74 : 52;
+  }
+  setView(view: AirView) {
+    if (view === this.view) return;
+    this.view = view;
+    this.anchored = false;
+    this.applyLens();
+    this.camera.updateProjectionMatrix();
+    this.predictTime = -1;
+  }
+  /** Surface point under a screen position (NDC), or a far point along the same bearing. */
+  pick(nx: number, ny: number): Vec3 {
+    this.ray.setFromCamera(this.ndc.set(nx, ny), this.camera);
+    const o = this.ray.ray.origin,
+      d = this.ray.ray.direction;
+    let previous = 0;
+    for (let t = 30; t <= 1800; t += 30) {
+      const y = o.y + d.y * t;
+      if (y <= terrainHeight(o.x + d.x * t, o.z + d.z * t)) {
+        let lo = previous,
+          hi = t;
+        for (let i = 0; i < 10; i++) {
+          const mid = (lo + hi) / 2;
+          if (o.y + d.y * mid > terrainHeight(o.x + d.x * mid, o.z + d.z * mid))
+            lo = mid;
+          else hi = mid;
+        }
+        this.picked.copy(o).addScaledVector(d, hi);
+        return { x: this.picked.x, y: this.picked.y, z: this.picked.z };
+      }
+      previous = t;
+    }
+    const flat = Math.hypot(d.x, d.z) || 1;
+    return {
+      x: o.x + (d.x / flat) * 1800,
+      y: 0,
+      z: o.z + (d.z / flat) * 1800,
+    };
+  }
+  private placeChaseCamera(b: AirBattle, dt: number, reduced: boolean) {
+    const f = b.aircraft,
+      portrait = this.camera.aspect < 1;
+    // Follow the route, not the nose: steering yaw would swing the whole view.
+    const heading = b.phase === 'turn' ? f.heading : b.pass === 1 ? Math.PI : 0;
+    const fx = Math.sin(heading),
+      fz = -Math.cos(heading);
+    const back = portrait ? 62 : 44,
+      up = portrait ? 27 : 19;
+    if (!this.anchored || dt === 0) {
+      this.anchor.set(f.position.x, f.position.y, f.position.z);
+      this.anchored = true;
+    } else {
+      // The camera trails sideways and vertically so banks and dives read against the frame.
+      const side = 1 - Math.exp(-dt * 5.5),
+        rise = 1 - Math.exp(-dt * 3.5);
+      this.anchor.x += (f.position.x - this.anchor.x) * side;
+      this.anchor.y += (f.position.y - this.anchor.y) * rise;
+      this.anchor.z = f.position.z;
+      if (b.phase === 'turn') this.anchor.x = f.position.x;
+    }
+    this.camera.position.set(
+      this.anchor.x - fx * back,
+      this.anchor.y + up,
+      this.anchor.z - fz * back,
+    );
+    this.look.set(f.position.x + fx * 235, 8, f.position.z + fz * 235);
+    this.camera.up.set(0, 1, 0);
+    this.camera.lookAt(this.look);
+    if (!reduced) {
+      const kick = this.effects.kick;
+      this.camera.rotateZ(f.bank * 0.16 + Math.sin(b.time * 47) * kick * 0.006);
+      this.camera.position.y += Math.sin(b.time * 39) * kick * 0.5;
+    }
   }
   event(e: AirEvent) {
     this.effects.event(e);
@@ -183,6 +359,15 @@ export class AirScene {
     }
     this.shake = Math.max(0, this.shake - active * 2);
     this.smokeTime += active;
+    const cockpit = this.view === 'cockpit';
+    this.aircraft.root.visible = cockpit;
+    this.chase.root.visible = !cockpit;
+    this.chase.root.position.copy(f.position);
+    this.chase.root.rotation.set(f.pitch, -f.heading, f.bank * 1.15, 'YXZ');
+    this.chase.prop.rotation.z = b.time * 9;
+    this.chase.bombs.forEach((rack, i) => {
+      rack.visible = b.bombs > 1 || (b.bombs === 1 && i === b.released % 2);
+    });
     this.aircraft.root.position.copy(f.position);
     this.aircraft.root.rotation.set(f.pitch, -f.heading, f.bank, 'YXZ');
     this.aircraft.prop.rotation.z = b.time * 68;
@@ -197,10 +382,31 @@ export class AirScene {
     this.aircraft.bombs.forEach((rack, i) => {
       rack.visible = b.bombs > 1 || (b.bombs === 1 && i === b.released % 2);
     });
-    placePilotCamera(this.camera, f, reduced);
+    if (cockpit) placePilotCamera(this.camera, f, reduced);
+    else this.placeChaseCamera(b, active, reduced);
     this.camera.rotateZ(
       reduced ? 0 : Math.sin(b.time * 61) * this.shake * 0.014,
     );
+    this.camera.updateMatrixWorld();
+    // A wounded aircraft trails smoke, so the damage is visible without reading the gauge.
+    this.trailTime += active;
+    if (
+      active &&
+      b.health < 60 &&
+      this.trailTime > (b.health < 30 ? 0.05 : 0.11)
+    ) {
+      this.trailTime = 0;
+      this.effects.emit(
+        {
+          x: f.position.x - Math.sin(f.heading) * 5,
+          y: f.position.y - 0.4,
+          z: f.position.z + Math.cos(f.heading) * 5,
+        },
+        3,
+        1,
+        b.health < 30 ? 0.7 : 0.45,
+      );
+    }
     this.boats.length = 0;
     for (let i = 0; i < b.targets.length; i++) {
       const t = b.targets[i];
@@ -276,19 +482,15 @@ export class AirScene {
           model.root.rotation.z = Math.min(0.32, age * 0.025);
         }
       }
-      model.hull.color.set(
-        dead
-          ? '#282c29'
-          : t.health < t.maxHealth * 0.6
-            ? '#494b3e'
-            : t.kind === 'command'
-              ? '#677980'
-              : t.kind === 'truck'
-                ? '#657047'
-                : '#687263',
+      model.hull.color.copy(
+        dead ? CHARRED : t.health < t.maxHealth * 0.6 ? model.worn : model.tint,
       );
-      if (model.ramp)
-        model.ramp.rotation.x = t.velocity.x === 0 ? -0.75 : -0.15;
+      model.trim?.color.copy(model.hull.color);
+      if (model.ramp) {
+        // Beached craft drop the ramp onto the sand rather than snapping it open.
+        const open = t.velocity.x === 0 && !dead ? RAMP_OPEN : RAMP_CLOSED;
+        model.ramp.rotation.x += (open - model.ramp.rotation.x) * 0.05;
+      }
       if (
         active &&
         this.smokeTime >= 0.32 &&
@@ -313,17 +515,17 @@ export class AirScene {
       if (p.kind === 'gun' && tracerCount < 160) {
         this.tracers.set(
           tracerCount++,
-          p.position.x - p.velocity.x * 0.019,
-          p.position.y - p.velocity.y * 0.019,
-          p.position.z - p.velocity.z * 0.019,
+          p.position.x - p.velocity.x * 0.04,
+          p.position.y - p.velocity.y * 0.04,
+          p.position.z - p.velocity.z * 0.04,
           p.position.x,
           p.position.y,
           p.position.z,
-          0.1,
-          1.85,
-          1.45,
-          0.75,
-          0.9,
+          0.34,
+          2.6,
+          1.9,
+          0.8,
+          0.95,
         );
       } else if (p.kind === 'bomb' && bombs < 6) {
         this.object.position.copy(p.position);
@@ -356,6 +558,22 @@ export class AirScene {
       );
     }
     this.tracers.commit(tracerCount);
+    for (let i = 0; i < MAX_WARNINGS; i++) {
+      const sprite = this.warnings[i],
+        shot = b.flak[i];
+      if (!shot || b.status !== 'playing') {
+        sprite.visible = false;
+        continue;
+      }
+      // The ring marks the burst's lethal radius and tightens as the fuse runs down.
+      const t = Math.min(1, shot.age / shot.fuse);
+      sprite.visible = true;
+      sprite.position.set(shot.end.x, shot.end.y, shot.end.z);
+      const size = 52 * (1.35 - 0.35 * t);
+      sprite.scale.set(size, 1, size);
+      sprite.material.opacity = 0.35 + 0.55 * t;
+      sprite.rotation.y = b.time * 0.9;
+    }
     this.effects.update(
       active,
       this.height,
@@ -376,6 +594,13 @@ export class AirScene {
           ? (predictImpact(bombSolution(f, b.released % 2), b.targets)
               ?.position ?? null)
           : null;
+      this.bombTarget = this.bomb
+        ? (bombLock(
+            b.targets,
+            this.bomb,
+            Math.sqrt((2 * Math.max(1, f.position.y)) / GRAVITY),
+          )?.id ?? null)
+        : null;
       const guns = gunSolutions(f);
       const avg = {
         origin: {
@@ -390,7 +615,22 @@ export class AirScene {
         },
       };
       this.gun =
-        predictImpact(avg, [], 2)?.position ?? projectilePoint(avg, 0.7);
+        f.aim ??
+        predictImpact(avg, [], 2)?.position ??
+        projectilePoint(avg, 0.7);
+    }
+    if (f.aim) this.gun = f.aim;
+    const ringOn = !!this.bomb && b.status === 'playing' && !cockpit;
+    this.bombRing.visible = ringOn;
+    if (ringOn && this.bomb) {
+      const locked = this.bombTarget !== null;
+      this.bombRing.position.set(this.bomb.x, this.bomb.y + 1.2, this.bomb.z);
+      this.bombRing.scale.setScalar(
+        LOCK_RADIUS *
+          (locked && !reduced ? 1 + Math.sin(b.time * 14) * 0.05 : 1),
+      );
+      this.bombRing.material.color.set(locked ? '#ff5236' : '#ffd27a');
+      this.bombRing.material.opacity = locked ? 0.95 : 0.6;
     }
     this.renderer.info.reset();
     if (this.post) this.post.render();
@@ -424,7 +664,11 @@ export class AirScene {
     this.tracers.clear();
     this.bombs.count = 0;
     this.predictTime = -1;
-    this.smokeTime = this.shake = 0;
+    this.smokeTime = this.shake = this.trailTime = 0;
+    this.anchored = false;
+    this.bombTarget = null;
+    this.bombRing.visible = false;
+    this.warnings.forEach((w) => (w.visible = false));
     this.frameWrite = 0;
     this.frameCount = 0;
     this.maxCalls = this.maxEffects = 0;

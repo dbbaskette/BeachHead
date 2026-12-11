@@ -3,25 +3,55 @@ import { GUNS, RACKS, hardpoint, rotate, mix } from './flight';
 import { targetFuture, terrainHeight } from './targets';
 export const GRAVITY = 9.81;
 export const CONVERGENCE = { x: 0, y: -155, z: -500 };
-export function gunSolutions(f: Aircraft) {
-  const converge = hardpoint(f, CONVERGENCE);
-  return GUNS.map((local) => {
+export const MUZZLE_SPEED = 640;
+/** Bomb damage reaches zero here; inside LOCK_RADIUS a landing craft is certain to sink. */
+export const BLAST_RADIUS = 54;
+export const LOCK_RADIUS = 34;
+/**
+ * Both guns converge on the pointed aim when there is one, otherwise on the
+ * fixed boresight. `spread` (radians) scatters a burst deterministically.
+ */
+export function gunSolutions(f: Aircraft, aim?: Vec3 | null, spread = 0) {
+  const converge = aim ?? hardpoint(f, CONVERGENCE);
+  return GUNS.map((local, i) => {
     const origin = hardpoint(f, local),
       d = {
         x: converge.x - origin.x,
         y: converge.y - origin.y,
         z: converge.z - origin.z,
       };
-    const l = Math.hypot(d.x, d.y, d.z);
+    const l = Math.hypot(d.x, d.y, d.z) || 1;
+    // The aircraft's own motion is already in a pointed aim, so only the boresight inherits it.
+    const carry = aim ? 0 : 1;
+    const sx = spread * (i === 0 ? 1 : -0.7),
+      sy = spread * (i === 0 ? -0.6 : 0.9);
     return {
       origin,
       velocity: {
-        x: (d.x / l) * 640 + f.velocity.x,
-        y: (d.y / l) * 640 + f.velocity.y,
-        z: (d.z / l) * 640 + f.velocity.z,
+        x: (d.x / l + sx * (d.z / l)) * MUZZLE_SPEED + f.velocity.x * carry,
+        y: (d.y / l + sy) * MUZZLE_SPEED + f.velocity.y * carry,
+        z: (d.z / l - sx * (d.x / l)) * MUZZLE_SPEED + f.velocity.z * carry,
       },
     };
   });
+}
+/** The live target a bomb released now would catch, nearest the impact first. */
+export function bombLock(targets: AirTarget[], impact: Vec3, seconds = 0) {
+  let best = LOCK_RADIUS,
+    found: AirTarget | null = null;
+  for (const t of targets) {
+    if (!t.active || t.health <= 0) continue;
+    const at = targetFuture(t, seconds);
+    const gap = Math.hypot(
+      Math.max(0, Math.abs(at.x - impact.x) - t.half.x),
+      Math.max(0, Math.abs(at.z - impact.z) - t.half.z),
+    );
+    if (gap < best) {
+      best = gap;
+      found = t;
+    }
+  }
+  return found;
 }
 export function bombSolution(f: Aircraft, rack: number) {
   return { origin: hardpoint(f, RACKS[rack % 2]), velocity: { ...f.velocity } };

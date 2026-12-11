@@ -1,5 +1,7 @@
 # Stage 6 — Breakout
 
+> Rules note, 2026-12-11: reload is now 3 s, repair 3.5 s, rockets break a track only from the flank or rear, and the hold phase adds a counterattack that must be destroyed. Figures below that differ predate that change. See [the playability review](playability-review-2026-12-11.md).
+
 The bunker victory unlocks a direct continuation button to a standalone Sherman mission. Stage 6 is also selectable from the main menu. The existing four-stage campaign is unchanged.
 
 ## Mission and controls

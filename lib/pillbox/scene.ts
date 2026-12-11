@@ -7,11 +7,18 @@ import {
 } from '../touch-input';
 import { LandingCraftRenderer } from './landing-craft';
 import { CoastalAtmosphere } from '../naval/atmosphere';
+import { bakeCoastalEnvironment } from '../naval/daylight';
 import {
-  makeDaylightSky,
-  COASTAL_SUN,
-  bakeCoastalEnvironment,
-} from '../naval/daylight';
+  BEACH_HAZE,
+  BEACH_SUN,
+  SEA_REFLECTION,
+  SKY_ZENITH,
+  SUN_TINT,
+  fitSunShadow,
+  makeBattleSky,
+} from './battle-sky';
+import { BattleSmoke } from './battle-smoke';
+import { ImpactMarkers, ScorchDecals } from './scorch';
 import { createBloomComposer } from '../post-processing';
 import { BillboardPool, TracerPool, createBloodSplatMaterial } from '../vfx';
 import {
@@ -20,7 +27,6 @@ import {
   naturalSand,
   CoastalWater,
 } from './terrain';
-import { WreckSmoke } from './smolder';
 import { AssaultSmoke } from './assault-smoke';
 import { FoxholeDetail } from './foxhole-detail';
 import { GrenadeBlast } from './grenade-blast';
@@ -76,21 +82,35 @@ type DustEffect = {
   b: number;
   spin: number;
   seed: number;
+  alpha: number;
+  drag: number;
 };
 
+/** A short bright bolt that travels from muzzle to target. */
 type TracerEffect = {
   sx: number;
   sy: number;
   sz: number;
-  ex: number;
-  ey: number;
-  ez: number;
+  dx: number;
+  dy: number;
+  dz: number;
+  distance: number;
+  length: number;
+  speed: number;
   width: number;
   r: number;
   g: number;
   b: number;
   age: number;
-  life: number;
+};
+
+type ImpactKind = 'sand' | 'water' | 'blood' | 'metal';
+type PendingImpact = {
+  at: number;
+  x: number;
+  z: number;
+  kind: ImpactKind;
+  live: boolean;
 };
 
 type BloodDrop = {
@@ -138,9 +158,14 @@ type HelmetPiece = {
   settled?: boolean;
 };
 
-const MAX_FLASHES = 48;
-const MAX_DUSTS = 96;
+const MAX_FLASHES = 64;
+const MAX_DUSTS = 260;
 const MAX_TRACERS = 48;
+const MAX_PENDING_IMPACTS = 24;
+const PLAYER_TRACER_SPEED = 430;
+const ENEMY_TRACER_SPEED = 260;
+/** Ground beyond this line is under the surf: rounds raise spray, not sand. */
+const SURF_LINE = -133;
 const MAX_BLOOD_DROPS = 96;
 const MAX_BLOOD_STAINS = 40;
 const MAX_HELMETS = 24;
@@ -260,10 +285,12 @@ export class PillboxScene {
   private observer: ResizeObserver;
   private infantry: InfantryRenderer;
   private atmosphere = new CoastalAtmosphere(this.scene, 'beach');
-  private sky = makeDaylightSky();
+  private sky = makeBattleSky();
   private landingCraft: LandingCraftRenderer;
   private coast = new CoastalWater(this.scene);
-  private wreckSmoke = new WreckSmoke(this.scene);
+  private battleSmoke: BattleSmoke;
+  private scorch = new ScorchDecals(this.scene);
+  private markers = new ImpactMarkers(this.scene);
   private assaultSmoke = new AssaultSmoke(this.scene);
   private foxholes = new FoxholeDetail(this.scene);
   private grenadeBlast = new GrenadeBlast(this.scene);
@@ -284,6 +311,15 @@ export class PillboxScene {
   private flashes: FlashEffect[] = [];
   private dusts: DustEffect[] = [];
   private tracers: TracerEffect[] = [];
+  private pendingImpacts: PendingImpact[] = Array.from(
+    { length: MAX_PENDING_IMPACTS },
+    () => ({ at: 0, x: 0, z: 0, kind: 'sand' as ImpactKind, live: false }),
+  );
+  private pendingCount = 0;
+  private hitKick = 0;
+  private hitKickSide = 0;
+  private barrelHeat = 0;
+  private shotCount = 0;
   private bloodDrops: BloodDrop[] = [];
   private bloodStains: BloodStain[] = [];
   private helmets: HelmetPiece[] = [];
@@ -322,7 +358,7 @@ export class PillboxScene {
     );
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.02;
+    this.renderer.toneMappingExposure = 1.12;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     host.appendChild(this.renderer.domElement);
@@ -410,8 +446,11 @@ export class PillboxScene {
     this.helmetMesh.frustumCulled = false;
     this.scene.add(this.bloodDropMesh, this.bloodStainMesh, this.helmetMesh);
 
-    this.scene.background = new THREE.Color('#abc0c1');
-    this.scene.fog = new THREE.Fog('#a7b7b5', 180, 1100);
+    this.scene.background = BEACH_HAZE.clone();
+    // Warm sea haze: distant craft and the far shoreline sink into it, so the
+    // near beach reads as the foreground.
+    this.scene.fog = new THREE.Fog(BEACH_HAZE.clone(), 90, 760);
+    this.battleSmoke = new BattleSmoke(this.scene);
     this.camera.position.set(0, 9.2, 8.2);
     this.camera.lookAt(0, 0, -48);
 
@@ -543,6 +582,13 @@ export class PillboxScene {
       mesh(geo(new THREE.BoxGeometry(24, 4.5, 9)), concreteDark, [0, 13.2, 2]),
       mesh(geo(new THREE.BoxGeometry(24, 2.5, 8)), concrete, [0, 1.05, 2]),
     );
+    // Splayed cheeks narrow the slit at its outer face, so the concrete frames
+    // the beach at both screen edges without hiding the outer lanes.
+    const cheek = geo(new THREE.BoxGeometry(4.4, 10, 2.2));
+    for (const side of [-1, 1])
+      this.scene.add(
+        mesh(cheek, concreteDark, [side * 9.75, 7, -1.5], [0, side * 0.32, 0]),
+      );
     const sandbagGeo = geo(new RoundedBoxGeometry(0.85, 1.98, 0.96, 3, 0.21));
     const sandbags = new THREE.InstancedMesh(sandbagGeo, webbing, 42);
     const dummy = new THREE.Object3D();
@@ -666,37 +712,46 @@ export class PillboxScene {
     ]).then(() => undefined);
 
     this.makeSky();
-    this.scene.add(new THREE.HemisphereLight('#c4d9e4', '#726149', 0.75));
-    const bunkerFill = new THREE.PointLight('#ffe0ae', 34, 42, 1.45);
+    this.scene.add(new THREE.HemisphereLight('#bfd0dc', '#8a7355', 0.8));
+    const bunkerFill = new THREE.PointLight('#ffd9a6', 22, 38, 1.5);
     bunkerFill.position.set(-3, 9, 10);
     this.scene.add(bunkerFill);
-    const sun = new THREE.DirectionalLight('#fff0d8', 3.1);
-    sun.position
-      .copy(COASTAL_SUN)
-      .multiplyScalar(115)
-      .add(new THREE.Vector3(0, 0, -72));
-    sun.target.position.set(0, 0, -72);
+    // Low key light from ahead-left: long shadows fall toward the gunner and
+    // every upright figure carries a bright rim on its seaward side.
+    const sun = new THREE.DirectionalLight('#ffd2a1', 4.8);
     sun.castShadow = true;
     const shadowSize = touch ? 1024 : 2048;
     sun.shadow.mapSize.set(shadowSize, shadowSize);
-    Object.assign(sun.shadow.camera, {
-      left: -102,
-      right: 90,
-      top: 76,
-      bottom: -64,
-      near: 40,
-      far: 205,
-    });
-    sun.shadow.bias = -0.0005;
-    sun.shadow.normalBias = 0.05;
-    sun.shadow.radius = 2;
-    this.scene.add(sun, sun.target);
+    fitSunShadow(
+      sun,
+      BEACH_SUN,
+      new THREE.Box3(
+        new THREE.Vector3(-70, -1.5, -150),
+        new THREE.Vector3(70, 7, -6),
+      ),
+    );
+    sun.shadow.bias = -0.0006;
+    sun.shadow.normalBias = 0.06;
+    sun.shadow.radius = 2.5;
+    // Cool sky fill from behind the gun keeps the faces toward the player readable.
+    const fill = new THREE.DirectionalLight('#a9c0d6', 0.85);
+    fill.position.set(18, 30, 60);
+    this.scene.add(sun, sun.target, fill);
+    // The sea mirrors the cool sky above the haze, so it reads darker than the
+    // horizon and the landing craft stand out against it.
+    this.coast.setLighting(
+      BEACH_SUN,
+      SEA_REFLECTION,
+      SKY_ZENITH,
+      SUN_TINT,
+      0.6,
+    );
 
     if (!touch) {
       this.post = createBloomComposer(this.renderer, this.scene, this.camera, {
-        strength: 0.28,
-        radius: 0.4,
-        threshold: 1.15,
+        strength: 0.34,
+        radius: 0.45,
+        threshold: 1.1,
       });
     }
 
@@ -807,14 +862,15 @@ export class PillboxScene {
     this.materials.push(sky.material);
     this.geometries.push(sky.geometry);
     this.scene.add(sky);
+    // The bake only clones the dome into a temporary scene; any mesh will do.
     this.environment = bakeCoastalEnvironment(
       this.renderer,
-      sky,
-      '#695d47',
+      sky as unknown as Parameters<typeof bakeCoastalEnvironment>[1],
+      '#6f5f45',
       18000,
     );
     this.scene.environment = this.environment.texture;
-    this.scene.environmentIntensity = 0.36;
+    this.scene.environmentIntensity = 0.42;
   }
 
   private makeGun(
@@ -1182,70 +1238,331 @@ export class PillboxScene {
   }
 
   event(event: PillboxEvent) {
-    if (event.type === 'player-blast')
-      this.grenadeBlast.trigger(
-        event.x,
-        event.z,
-        Math.hypot(event.x, event.z) < 25 ? 0.25 : 0,
-      );
-    if (event.type === 'enemy-fire') {
-      const sy = beachHeight(event.x, event.z) + 1.5;
-      this.spawnTracer(
-        event.x,
-        sy,
-        event.z,
-        event.x * 0.1,
-        4,
-        -6,
-        event.heavy ? 0.14 : 0.1,
-        event.heavy ? '#ffa85a' : '#f4ca83',
-        0.095,
-        2.0,
-      );
-      this.spawnFlash(event.x, sy, event.z, '#ffd280', 0.65, 0.1);
+    switch (event.type) {
+      case 'shot':
+        this.fireEffect(event.x, event.z, event.hit, Boolean(event.vehicle));
+        break;
+      case 'enemy-fire': {
+        const sy = beachHeight(event.x, event.z) + 1.5;
+        const range = Math.hypot(event.x, event.z - 8);
+        // Sized by range so a rifle flash at the waterline is still several pixels.
+        const size = (event.heavy ? 1.5 : 1) * (0.9 + range * 0.02);
+        this.spawnFlash(event.x, sy, event.z, '#ffe3a4', size, 0.13, 4);
+        this.spawnFlash(event.x, sy, event.z, '#ff9a3d', size * 1.9, 0.09, 1);
+        const rounds = event.heavy ? 3 : 1;
+        for (let i = 0; i < rounds; i++)
+          this.spawnTracer(
+            event.x,
+            sy,
+            event.z,
+            event.x * 0.07 + (Math.random() - 0.5) * 9,
+            4 + Math.random() * 6,
+            -1.5,
+            event.heavy ? 0.1 : 0.08,
+            event.heavy ? '#ff8f4d' : '#ffb46a',
+            ENEMY_TRACER_SPEED * (1 - i * 0.12),
+            13,
+            2.4,
+          );
+        break;
+      }
+      case 'bunker-damage':
+        if (event.source === 'breach') {
+          this.hitKick = Math.max(this.hitKick, 1);
+          this.hitKickSide = Math.sign(event.x) || 1;
+        } else if (event.source !== 'grenade' && event.source !== 'mortar')
+          this.embrasureHit(event.x, event.source === 'machine-gun' ? 3 : 1);
+        break;
+      case 'mortar-launch':
+        this.spawnFlash(
+          event.x,
+          beachHeight(event.x, event.z) + 2,
+          event.z,
+          '#ffd9a0',
+          3.4,
+          0.14,
+          6,
+        );
+        this.spawnDust(event.x, event.z, '#b4a890');
+        break;
+      case 'grenade-impact':
+        this.grenadeBlast.trigger(event.x, event.z);
+        this.scorch.add(event.x, event.z, 8.5);
+        this.spawnBurst(event.x, event.z, 1);
+        break;
+      case 'player-blast':
+        if (event.strafe) {
+          // Thirteen cannon strikes in a second and a half: cheap pooled bursts,
+          // with every third one carrying the full blast and its camera kick.
+          this.spawnBurst(event.x, event.z, 1.35);
+          this.scorch.add(event.x, event.z, 6.5);
+          if (Math.round(event.x / 4) % 3 === 0)
+            this.grenadeBlast.trigger(event.x, event.z, 0.12);
+        } else {
+          this.grenadeBlast.trigger(
+            event.x,
+            event.z,
+            Math.hypot(event.x, event.z) < 25 ? 0.25 : 0.06,
+          );
+          this.scorch.add(event.x, event.z, 10);
+          this.spawnBurst(event.x, event.z, 1.2);
+        }
+        break;
+      case 'jeep-destroyed': {
+        const y = beachHeight(event.x, event.z) + 1.2;
+        this.spawnFlash(event.x, y, event.z, '#ffb354', 5.5, 0.34, 14);
+        this.spawnFlash(event.x, y + 1.5, event.z, '#ff7a2a', 3.5, 0.6, 7);
+        this.spawnBurst(event.x, event.z, 1.3);
+        this.scorch.add(event.x, event.z, 9);
+        this.grenadeBlast.trigger(event.x, event.z, 0.1);
+        break;
+      }
+      case 'down':
+        this.spawnDust(event.x, event.z, '#8c765a');
+        this.spawnHelmet(event.x, event.z, event.id);
+        break;
+      case 'breach':
+        this.spawnFlash(event.x, 2.4, event.z, '#f0a24b', 3.4, 0.24, 9);
+        this.spawnDust(event.x, event.z, '#4d4638', 1.2);
+        break;
+      case 'ramp-down':
+        // The bow door slaps the shallows.
+        for (let i = 0; i < 7; i++)
+          this.spawnPuff(
+            event.x + (i - 3) * 0.7,
+            0.5,
+            event.z + 1.5 + Math.random(),
+            (i - 3) * 0.9,
+            3.5 + Math.random() * 2.5,
+            1 + Math.random(),
+            1.1,
+            3.2,
+            0.9 + Math.random() * 0.4,
+            0.86,
+            0.9,
+            0.88,
+            0.6,
+            1.6,
+          );
+        break;
+      case 'overheat':
+        for (let i = 0; i < 3; i++) this.spawnDust(0, 2.7, '#d7d6cb', 3.1);
+        break;
     }
-    if (event.type === 'mortar-launch')
-      this.spawnDust(event.x, event.z, '#b4a890');
-    if (event.type === 'shot') {
-      this.recoil = 1;
-      this.muzzleLight.intensity = 45;
-      this.muzzle.getWorldPosition(this.scratchVec);
-      const ox = this.scratchVec.x;
-      const oy = this.scratchVec.y;
-      const oz = this.scratchVec.z;
-      this.spawnFlash(ox, oy, oz, '#ffd27a', 1.8, 0.09);
-      this.spawnTracer(
+  }
+
+  /** Muzzle blast, a travelling tracer and a surface-matched strike where it lands. */
+  private fireEffect(x: number, z: number, hit: boolean, vehicle: boolean) {
+    this.recoil = 1;
+    this.shotCount++;
+    this.muzzleLight.intensity = 70;
+    this.muzzle.getWorldPosition(this.scratchVec);
+    const ox = this.scratchVec.x,
+      oy = this.scratchVec.y,
+      oz = this.scratchVec.z;
+    this.muzzleLight.position.set(ox, oy + 0.4, oz + 1);
+    // Three overlapping flashes of alternating size read as a stuttering star.
+    const big = this.shotCount % 2 ? 2.6 : 2;
+    this.spawnFlash(ox, oy, oz, '#fff0c2', big * 0.55, 0.06, 5);
+    this.spawnFlash(ox, oy, oz - 0.6, '#ffc35a', big, 0.075, 16);
+    this.spawnFlash(ox, oy + 0.15, oz - 1.4, '#ff8a2e', big * 0.8, 0.09, 10);
+    if (this.barrelHeat > 55 && this.shotCount % 2 === 0)
+      this.spawnPuff(
         ox,
-        oy,
-        oz,
-        event.x,
-        1.1,
-        event.z,
-        0.11,
-        '#ffd66d',
-        0.065,
-        2.2,
+        oy + 0.2,
+        oz + 2 + Math.random() * 4,
+        (Math.random() - 0.5) * 0.6,
+        1.4 + Math.random(),
+        0.3,
+        0.7,
+        1.8,
+        1.3,
+        0.82,
+        0.82,
+        0.78,
+        0.16 + (this.barrelHeat - 55) * 0.004,
+        0.4,
       );
-      if (event.vehicle)
-        this.spawnFlash(event.x, 1.2, event.z, '#ffd295', 0.8, 0.12);
-      else if (event.hit) this.spawnBlood(event.x, event.z);
-      else this.spawnDust(event.x, event.z, '#806a48');
+    const tx = x + (hit ? 0 : (Math.random() - 0.5) * 1.6),
+      tz = z + (hit ? 0 : (Math.random() - 0.5) * 2.4);
+    const ty = beachHeight(tx, tz) + (hit ? 1.25 : 0.1);
+    const distance = this.spawnTracer(
+      ox,
+      oy,
+      oz,
+      tx,
+      ty,
+      tz,
+      0.13,
+      '#ffd66d',
+      PLAYER_TRACER_SPEED,
+      17,
+      2.6,
+    );
+    const kind: ImpactKind = vehicle
+      ? 'metal'
+      : hit
+        ? 'blood'
+        : tz < SURF_LINE
+          ? 'water'
+          : 'sand';
+    // Queue the strike for the moment the tracer arrives.
+    const slot = this.pendingImpacts[this.pendingCount % MAX_PENDING_IMPACTS];
+    this.pendingCount++;
+    slot.at = this.visualTime + distance / PLAYER_TRACER_SPEED;
+    slot.x = tx;
+    slot.z = tz;
+    slot.kind = kind;
+    slot.live = true;
+  }
+
+  private strike(x: number, z: number, kind: ImpactKind) {
+    const y = beachHeight(x, z);
+    if (kind === 'blood') {
+      this.spawnBlood(x, z);
+      this.spawnFlash(x, y + 1.3, z, '#ffd9b0', 0.5, 0.05, 3);
+      return;
     }
-    if (event.type === 'grenade-impact')
-      this.grenadeBlast.trigger(event.x, event.z);
-    if (event.type === 'jeep-destroyed') {
-      this.spawnFlash(event.x, 1, event.z, '#ff9e42', 5, 0.3);
-      this.spawnDust(event.x, event.z, '#3d3933');
+    if (kind === 'metal') {
+      this.spawnFlash(x, y + 1.2, z, '#ffe6ad', 0.9, 0.1, 7);
+      for (let i = 0; i < 3; i++)
+        this.spawnPuff(
+          x,
+          y + 1.2,
+          z,
+          (Math.random() - 0.5) * 9,
+          2 + Math.random() * 5,
+          2 + Math.random() * 4,
+          0.22,
+          0.2,
+          0.28,
+          2.6,
+          1.7,
+          0.6,
+          0.9,
+          3,
+        );
+      return;
     }
-    if (event.type === 'down') {
-      this.spawnDust(event.x, event.z, '#756348');
-      this.spawnHelmet(event.x, event.z, event.id);
+    const water = kind === 'water';
+    // A fast vertical spout, then a slower cloud that hangs and drifts.
+    for (let i = 0; i < 3; i++)
+      this.spawnPuff(
+        x + (Math.random() - 0.5) * 0.4,
+        Math.max(y, water ? 0.1 : y) + 0.2,
+        z + (Math.random() - 0.5) * 0.4,
+        (Math.random() - 0.5) * 1.6,
+        (water ? 7.5 : 5) + Math.random() * 3,
+        (Math.random() - 0.5) * 1.6,
+        water ? 0.55 : 0.5,
+        water ? 2.6 : 3.1,
+        0.42 + Math.random() * 0.2,
+        water ? 0.9 : 0.8,
+        water ? 0.95 : 0.71,
+        water ? 0.93 : 0.55,
+        water ? 0.75 : 0.7,
+        water ? 5 : 3.4,
+      );
+    if (!water)
+      for (let i = 0; i < 2; i++)
+        this.spawnPuff(
+          x + (Math.random() - 0.5) * 0.8,
+          y + 0.5,
+          z + (Math.random() - 0.5) * 0.8,
+          0.5 + Math.random() * 0.8,
+          0.7 + Math.random() * 0.7,
+          (Math.random() - 0.5) * 0.6,
+          1,
+          1.5,
+          1.3 + Math.random() * 0.5,
+          0.72,
+          0.63,
+          0.49,
+          0.34,
+          0.5,
+        );
+  }
+
+  /** Bullets and bursts striking the concrete around the slit, on the shooter's side. */
+  private embrasureHit(sourceX: number, rounds: number) {
+    // Rounds chip the splayed cheek of the slit on the shooter's side: the only
+    // concrete in view, at the very edge of the screen.
+    const side =
+      Math.abs(sourceX) > 9 ? Math.sign(sourceX) : Math.random() < 0.5 ? -1 : 1;
+    for (let n = 0; n < rounds; n++) {
+      const x = side * (8.3 + Math.random() * 0.35);
+      const y = 3.6 + Math.random() * 5.6;
+      const z = -2.7 + Math.random() * 0.3;
+      this.spawnFlash(x, y, z, '#ffdf9e', 0.3, 0.06, 3.5);
+      for (let i = 0; i < 4; i++)
+        this.spawnPuff(
+          x,
+          y,
+          z,
+          -side * (0.6 + Math.random() * 2.2),
+          0.4 + Math.random() * 1.6,
+          -0.4 - Math.random() * 1.2,
+          0.26,
+          1.15,
+          0.6 + Math.random() * 0.5,
+          0.5,
+          0.49,
+          0.46,
+          0.6,
+          1.6,
+        );
     }
-    if (event.type === 'breach') {
-      this.spawnFlash(event.x, 1.5, event.z, '#f0a24b', 3, 0.22);
-      this.spawnDust(event.x, event.z, '#4d4638');
+    this.hitKick = Math.max(this.hitKick, rounds > 1 ? 0.55 : 0.32);
+    this.hitKickSide = side;
+  }
+
+  /** A pooled ground burst: fireball, a crown of thrown sand and dark smoke. */
+  private spawnBurst(x: number, z: number, scale: number) {
+    const y = beachHeight(x, z);
+    const water = z < SURF_LINE;
+    this.spawnFlash(x, y + 1.2, z, '#ffd58a', 3.4 * scale, 0.16, 16 * scale);
+    this.spawnFlash(x, y + 1.6, z, '#ff7b2c', 2.2 * scale, 0.3, 8 * scale);
+    for (let i = 0; i < 9; i++) {
+      const angle = i * 0.7 + Math.random() * 0.4;
+      const out = (2.2 + Math.random() * 3.2) * scale;
+      const tone = water ? 0.9 : i % 3 ? 0.56 : 0.22;
+      this.spawnPuff(
+        x,
+        y + 0.4,
+        z,
+        Math.cos(angle) * out,
+        (6 + Math.random() * 7) * scale,
+        Math.sin(angle) * out,
+        1.2 * scale,
+        3.6 * scale,
+        0.9 + Math.random() * 0.9,
+        tone * (water ? 1 : 1.12),
+        tone,
+        tone * (water ? 0.98 : 0.82),
+        0.68,
+        2.4,
+      );
     }
-    if (event.type === 'overheat') this.spawnDust(0, 2.7, '#c9c8bd', 3.1);
+    // A tall central fountain is what reads from two hundred metres.
+    for (let i = 0; i < 4; i++) {
+      const tone = water ? 0.92 : 0.3 + i * 0.06;
+      this.spawnPuff(
+        x + (Math.random() - 0.5) * scale,
+        y + 0.6,
+        z + (Math.random() - 0.5) * scale,
+        (Math.random() - 0.5) * 1.5,
+        (13 + i * 3 + Math.random() * 4) * scale,
+        (Math.random() - 0.5) * 1.5,
+        1.1 * scale,
+        2.8 * scale,
+        1.1 + Math.random() * 0.6,
+        tone * (water ? 1 : 1.1),
+        tone,
+        tone * (water ? 0.98 : 0.84),
+        0.8,
+        2.1,
+      );
+    }
   }
 
   private spawnFlash(
@@ -1255,6 +1572,7 @@ export class PillboxScene {
     color: string,
     size: number,
     life: number,
+    grow = 12,
   ) {
     if (this.flashes.length >= MAX_FLASHES) this.flashes.shift();
     this.scratchColor.set(color);
@@ -1263,7 +1581,7 @@ export class PillboxScene {
       y,
       z,
       size,
-      grow: 12,
+      grow,
       age: 0,
       life,
       r: this.scratchColor.r * 2.4,
@@ -1274,6 +1592,7 @@ export class PillboxScene {
     });
   }
 
+  /** Returns the tracer's travel distance, so strikes can be timed to its arrival. */
   private spawnTracer(
     sx: number,
     sy: number,
@@ -1283,49 +1602,93 @@ export class PillboxScene {
     ez: number,
     width: number,
     color: string,
-    life: number,
+    speed: number,
+    length: number,
     boost: number,
   ) {
+    const dx = ex - sx,
+      dy = ey - sy,
+      dz = ez - sz;
+    const distance = Math.max(0.001, Math.hypot(dx, dy, dz));
     if (this.tracers.length >= MAX_TRACERS) this.tracers.shift();
     this.scratchColor.set(color);
     this.tracers.push({
       sx,
       sy,
       sz,
-      ex,
-      ey,
-      ez,
+      dx: dx / distance,
+      dy: dy / distance,
+      dz: dz / distance,
+      distance,
+      length,
+      speed,
       width,
       r: this.scratchColor.r * boost,
       g: this.scratchColor.g * boost,
       b: this.scratchColor.b * boost,
       age: 0,
+    });
+    return distance;
+  }
+
+  private spawnPuff(
+    x: number,
+    y: number,
+    z: number,
+    vx: number,
+    vy: number,
+    vz: number,
+    size: number,
+    grow: number,
+    life: number,
+    r: number,
+    g: number,
+    b: number,
+    alpha: number,
+    drag: number,
+  ) {
+    if (this.dusts.length >= MAX_DUSTS) this.dusts.shift();
+    this.dusts.push({
+      x,
+      y,
+      z,
+      vx,
+      vy,
+      vz,
+      size,
+      grow,
+      age: 0,
       life,
+      r,
+      g,
+      b,
+      spin: Math.random() * Math.PI * 2,
+      seed: Math.random(),
+      alpha,
+      drag,
     });
   }
 
   private spawnDust(x: number, z: number, color: string, baseY = 0.35) {
     this.scratchColor.set(color);
-    for (let i = 0; i < 5; i++) {
-      if (this.dusts.length >= MAX_DUSTS) this.dusts.shift();
-      this.dusts.push({
-        x: x + (Math.random() - 0.5),
-        y: baseY + Math.random(),
-        z: z + (Math.random() - 0.5),
-        vx: (Math.random() - 0.5) * 2,
-        vy: 1 + Math.random() * 2,
-        vz: (Math.random() - 0.5) * 2,
-        size: 0.9 + Math.random() * 0.5,
-        grow: 2.0,
-        age: 0,
-        life: 0.8 + Math.random() * 0.5,
-        r: this.scratchColor.r,
-        g: this.scratchColor.g,
-        b: this.scratchColor.b,
-        spin: Math.random() * Math.PI * 2,
-        seed: Math.random(),
-      });
-    }
+    const { r, g, b } = this.scratchColor;
+    for (let i = 0; i < 5; i++)
+      this.spawnPuff(
+        x + (Math.random() - 0.5),
+        baseY + Math.random(),
+        z + (Math.random() - 0.5),
+        (Math.random() - 0.5) * 2,
+        1 + Math.random() * 2,
+        (Math.random() - 0.5) * 2,
+        0.9 + Math.random() * 0.5,
+        2,
+        0.8 + Math.random() * 0.5,
+        r,
+        g,
+        b,
+        0.42,
+        0.45,
+      );
   }
 
   private spawnBlood(x: number, z: number) {
@@ -1396,6 +1759,9 @@ export class PillboxScene {
     this.recoil = 0;
     this.muzzleLight.intensity = 0;
     this.grenadeBlast.clear();
+    this.scorch.clear();
+    for (const impact of this.pendingImpacts) impact.live = false;
+    this.hitKick = 0;
   }
 
   render(
@@ -1419,14 +1785,23 @@ export class PillboxScene {
     this.detail.update(this.visualTime, this.renderer.getPixelRatio());
     this.sky.material.uniforms.time.value = this.visualTime;
     this.atmosphere.update(battle.time);
-    this.wreckSmoke.update(battle);
+    this.battleSmoke.update(this.visualTime, battle);
     this.assaultSmoke.update(battle);
     this.grenadeBlast.update(activeDt, reducedMotion);
+    this.scorch.update(activeDt);
+    this.markers.update(battle, this.visualTime);
+    this.barrelHeat = battle.heat;
     this.recoil = Math.max(0, this.recoil - activeDt * 11);
+    this.hitKick = Math.max(0, this.hitKick - activeDt * 4.2);
     this.muzzleLight.intensity = Math.max(
       0,
-      this.muzzleLight.intensity - activeDt * 420,
+      this.muzzleLight.intensity - activeDt * 620,
     );
+    // Incoming rounds jolt the view toward the side they struck.
+    const kick = reducedMotion ? 0 : this.hitKick * this.hitKick;
+    const kickX =
+      kick * (this.hitKickSide * 0.16 + Math.sin(this.visualTime * 61) * 0.07);
+    const kickY = kick * Math.sin(this.visualTime * 47) * 0.09;
     const target = this.scratchVec.set(battle.aimX, 1, battle.aimZ);
     this.gunCradle.rotation.y = Math.atan2(-target.x, -target.z);
     this.barrel.rotation.x = -Math.atan2(
@@ -1448,20 +1823,24 @@ export class PillboxScene {
       // Move up to the embrasure in portrait so the ceiling cannot fill the phone screen.
       const portrait = this.camera.aspect < 0.8;
       this.camera.position.set(
-        this.grenadeBlast.shake.x,
+        this.grenadeBlast.shake.x + kickX,
         (portrait ? 7 : 9.2) +
           (reducedMotion ? 0 : Math.sin(this.visualTime * 1.3) * 0.025) +
-          this.grenadeBlast.shake.y,
+          this.grenadeBlast.shake.y +
+          kickY,
         (portrait ? -3.2 : 8.2) + this.grenadeBlast.shake.z,
       );
       this.camera.lookAt(
-        this.grenadeBlast.shake.x * 3,
+        this.grenadeBlast.shake.x * 3 + kickX * 4,
         (portrait ? -12 : 0) +
-          (reducedMotion ? 0 : this.recoil * 0.04) +
-          this.grenadeBlast.shake.y * 2,
+          (reducedMotion ? 0 : this.recoil * 0.09) +
+          this.grenadeBlast.shake.y * 2 +
+          kickY * 3,
         -48,
       );
-      this.camera.rotateZ(this.grenadeBlast.roll);
+      this.camera.rotateZ(
+        this.grenadeBlast.roll + kick * this.hitKickSide * 0.006,
+      );
     }
     this.landingCraft.render(battle);
     this.infantry.render(
@@ -1506,24 +1885,33 @@ export class PillboxScene {
     this.flashes.length = flashWrite;
     this.flashPool.commit(flashWrite, this.visualTime);
 
+    for (const impact of this.pendingImpacts)
+      if (impact.live && this.visualTime >= impact.at) {
+        impact.live = false;
+        this.strike(impact.x, impact.z, impact.kind);
+      }
+
     let tracerWrite = 0;
     for (let i = 0; i < this.tracers.length; i++) {
       const tr = this.tracers[i];
+      // Drawn before it advances, so a round is visible on the frame it is fired.
+      const head = Math.min(tr.distance, tr.age * tr.speed + tr.length * 0.6);
+      const tail = Math.max(0, tr.age * tr.speed - tr.length * 0.4);
       tr.age += activeDt;
-      if (tr.age >= tr.life) continue;
+      if (tail >= tr.distance) continue;
       this.tracerPool.set(
         tracerWrite,
-        tr.sx,
-        tr.sy,
-        tr.sz,
-        tr.ex,
-        tr.ey,
-        tr.ez,
+        tr.sx + tr.dx * tail,
+        tr.sy + tr.dy * tail,
+        tr.sz + tr.dz * tail,
+        tr.sx + tr.dx * head,
+        tr.sy + tr.dy * head,
+        tr.sz + tr.dz * head,
         tr.width,
         tr.r,
         tr.g,
         tr.b,
-        1 - tr.age / tr.life,
+        1,
       );
       this.tracers[tracerWrite++] = tr;
     }
@@ -1538,7 +1926,11 @@ export class PillboxScene {
       d.x += d.vx * activeDt;
       d.y += d.vy * activeDt;
       d.z += d.vz * activeDt;
-      d.vy -= activeDt * 0.45;
+      // Thrown spray decelerates fast and falls back; smoke keeps drifting.
+      const slow = Math.exp(-d.drag * activeDt);
+      d.vx *= slow;
+      d.vz *= slow;
+      d.vy = d.vy * slow - activeDt * (0.45 + d.drag * 1.6);
       const u = d.age / d.life;
       const s = d.size + d.grow * d.age;
       this.dustPool.set(
@@ -1551,7 +1943,7 @@ export class PillboxScene {
         d.r,
         d.g,
         d.b,
-        0.42 * (1 - u),
+        d.alpha * (1 - u * u),
         d.spin + d.age * 0.3,
         d.seed,
       );
@@ -1692,7 +2084,9 @@ export class PillboxScene {
     this.landingCraft.dispose();
     this.coast.dispose();
     this.atmosphere.dispose();
-    this.wreckSmoke.dispose();
+    this.battleSmoke.dispose();
+    this.scorch.dispose();
+    this.markers.dispose();
     this.assaultSmoke.dispose();
     this.foxholes.dispose();
     this.grenadeBlast.dispose();

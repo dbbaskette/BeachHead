@@ -33,6 +33,10 @@ export type Aircraft = {
   desiredOffset: number;
   desiredAltitude: number;
   lateralSpeed: number;
+  /** World point the guns converge on, or null for the fixed boresight. */
+  aim: Vec3 | null;
+  /** Target the aim assist has snapped to, if any. */
+  locked: string | null;
 };
 export type Projectile = {
   id: number;
@@ -52,15 +56,31 @@ export type FlakShot = {
   age: number;
   fuse: number;
 };
-export type AirInput = { x: number; y: number; fire: boolean; bomb: boolean };
+/** A pointed aim: a world surface point, plus how generously to snap to targets. */
+export type AimInput = { x: number; z: number; assist?: number };
+export type AirInput = {
+  x: number;
+  y: number;
+  fire: boolean;
+  bomb: boolean;
+  aim?: AimInput | null;
+};
 export type AirEvent =
   | { type: 'guns'; points: Vec3[] }
   | { type: 'bomb-release'; position: Vec3 }
   | { type: 'impact'; position: Vec3; water: boolean; bomb: boolean }
-  | { type: 'destroyed'; position: Vec3; kind: TargetKind }
+  | {
+      type: 'destroyed';
+      position: Vec3;
+      kind: TargetKind;
+      score: number;
+      streak: number;
+    }
+  | { type: 'hit'; position: Vec3; kind: TargetKind }
   | { type: 'flak'; position: Vec3 }
-  | { type: 'flak-burst'; position: Vec3 }
+  | { type: 'flak-burst'; position: Vec3; near: boolean }
   | { type: 'damage'; amount: number }
+  | { type: 'rearm' }
   | { type: 'phase' };
 export type AirBattle = {
   status: 'ready' | 'playing' | 'paused' | 'won' | 'lost';
@@ -82,6 +102,10 @@ export type AirBattle = {
   score: number;
   destroyed: number;
   deniedCargo: number;
+  /** Consecutive kills inside the streak window; multiplies the award. */
+  streak: number;
+  streakUntil: number;
+  bestStreak: number;
   targets: AirTarget[];
   projectiles: Projectile[];
   flak: FlakShot[];

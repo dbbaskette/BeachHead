@@ -23,6 +23,7 @@ import {
   worldSolids,
   throwGrenade,
   explodeGrenade,
+  SPAWN_GRACE,
 } from './simulation';
 const active = () => {
   const b = createBunker();
@@ -79,6 +80,7 @@ void test('reload conserves ammunition and empty magazines reload automatically'
 void test('guards cannot see through a wall, telegraph shots, and allow movement to dodge', () => {
   assert.equal(sightLine(4, 5, 4, -3), false);
   const b = active();
+  b.time = SPAWN_GRACE;
   b.guards = b.guards.slice(0, 1);
   const g = b.guards[0];
   g.x = 0;
@@ -103,6 +105,34 @@ void test('guards cannot see through a wall, telegraph shots, and allow movement
     stepBunker(b, emptyInput(), 0.05);
   for (let i = 0; i < 14; i++) stepBunker(b, emptyInput(), 0.05);
   assert.equal(b.health, 92);
+});
+void test('entering the bunker grants a grace period that only gunfire cuts short', () => {
+  const b = active();
+  b.guards = b.guards.slice(0, 1);
+  const g = b.guards[0];
+  g.x = 0;
+  g.z = 6;
+  g.cooldown = 0;
+  while (b.time < SPAWN_GRACE - 0.1) stepBunker(b, emptyInput(), 0.05);
+  assert.equal(g.mode, 'notice');
+  assert.equal(g.alert, false);
+  assert.equal(b.health, 100);
+  for (let i = 0; i < 120 && b.health === 100; i++)
+    stepBunker(b, emptyInput(), 0.05);
+  assert.equal(b.health, 92, 'a guard left alone still opens fire afterwards');
+
+  const loud = active();
+  loud.guards = loud.guards.slice(0, 1);
+  const shot = loud.guards[0];
+  shot.x = 0;
+  shot.z = 6;
+  shot.alert = true;
+  for (let i = 0; i < 12; i++) stepBunker(loud, emptyInput(), 0.05);
+  assert.equal(
+    shot.mode,
+    'engage',
+    'a guard already alerted ignores the grace',
+  );
 });
 void test('pause freezes timers and movement; clearing guards alone never completes the mission', () => {
   const b = active();

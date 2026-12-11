@@ -111,7 +111,9 @@ export function naturalSand(material: THREE.MeshStandardMaterial) {
       float broad = beachNoise(vBeachPosition.xz*.065)*.65 + beachNoise(vBeachPosition.xz*.19)*.35;
       float wet = smoothstep(112.,138.,-vBeachPosition.z + sin(vBeachPosition.x*.085)*2.);
       diffuseColor.rgb *= mix(vec3(.88,.85,.77),vec3(1.1,1.07,.99),broad);
-      diffuseColor.rgb *= mix(1.,.52,wet);
+      float damp = smoothstep(88.,118.,-vBeachPosition.z + beachNoise(vBeachPosition.xz*.05)*14.);
+      diffuseColor.rgb *= mix(1.,.8,damp);
+      diffuseColor.rgb *= mix(1.,.5,wet);
       for(int i=0;i<5;i++){
         float holeDistance=length((vBeachPosition.xz-foxholes[i].xy)*vec2(1.,1.12))/foxholes[i].z;
         float dugout=1.-smoothstep(.65,1.22,holeDistance);
@@ -127,10 +129,10 @@ export function naturalSand(material: THREE.MeshStandardMaterial) {
     );
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <roughnessmap_fragment>',
-      '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, .36, smoothstep(118.,140.,-vBeachPosition.z));',
+      '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, .22, smoothstep(110.,134.,-vBeachPosition.z + sin(vBeachPosition.x*.085)*2.));',
     );
   };
-  material.customProgramCacheKey = () => 'natural-beach-foxholes-v4';
+  material.customProgramCacheKey = () => 'natural-beach-foxholes-v5';
 }
 
 export class CoastalWater {
@@ -144,6 +146,10 @@ export class CoastalWater {
         {
           time: { value: 0 },
           sunDirection: { value: null },
+          skyHorizon: { value: new THREE.Color(0.48, 0.58, 0.6) },
+          skyZenith: { value: new THREE.Color(0.14, 0.28, 0.44) },
+          sunTint: { value: new THREE.Color(1, 0.88, 0.68) },
+          sunGlow: { value: 0.22 },
         },
       ]),
       transparent: true,
@@ -167,6 +173,10 @@ export class CoastalWater {
         }`,
       fragmentShader: `uniform float time;
         uniform vec3 sunDirection;
+        uniform vec3 skyHorizon;
+        uniform vec3 skyZenith;
+        uniform vec3 sunTint;
+        uniform float sunGlow;
         varying vec3 vWorld;
         #include <common>
         #include <fog_pars_fragment>
@@ -191,18 +201,18 @@ export class CoastalWater {
             +vec2(-.035,.05)*cos(dot(vWorld.xz,vec2(-2.1,3.))-time*6.));
           vec3 normal=normalize(vec3(-slope.x,1.,-slope.y));
           vec3 eye=normalize(cameraPosition-vWorld);
-          float fresnel=.0204+.9796*pow(1.-max(0.,dot(eye,normal)),5.);
+          float fresnel=.0204+.9796*pow(clamp(1.-dot(eye,normal),0.,1.),5.);
           // Wavelength-dependent absorption gives shallow water its green tint.
           vec3 transmission=exp(-vec3(.19,.065,.035)*max(0.,depth)*.12);
           vec3 water=mix(vec3(.012,.075,.10),vec3(.23,.34,.26),transmission);
           vec3 refl=reflect(-eye,normal);
           float elev=clamp(refl.y,0.,1.);
-          vec3 reflectedSky=mix(vec3(.48,.58,.60),vec3(.14,.28,.44),pow(elev,.55))
-            +vec3(1.,.88,.68)*pow(max(dot(normalize(refl),sunDirection),0.),8.)*.22;
+          vec3 reflectedSky=mix(skyHorizon,skyZenith,pow(elev,.55))
+            +sunTint*pow(max(dot(normalize(refl),sunDirection),0.),8.)*sunGlow;
           water=mix(water,reflectedSky,fresnel);
           vec3 halfVector=normalize(eye+sunDirection);
           float glint=pow(max(dot(normal,halfVector),0.),240.)*3.;
-          water+=vec3(1.,.88,.65)*glint;
+          water+=sunTint*glint;
           water=mix(water,vec3(.8,.85,.78),foam*.85);
           gl_FragColor=vec4(water,smoothstep(0.,1.5,depth+surge));
           #include <fog_fragment>
@@ -221,6 +231,21 @@ export class CoastalWater {
   }
   update(time: number) {
     this.material.uniforms.time.value = time;
+  }
+  /** Match reflections and glitter to the stage's own sky and sun. */
+  setLighting(
+    sun: THREE.Vector3,
+    horizon: THREE.ColorRepresentation,
+    zenith: THREE.ColorRepresentation,
+    tint: THREE.ColorRepresentation,
+    glow: number,
+  ) {
+    const u = this.material.uniforms;
+    u.sunDirection.value.copy(sun);
+    u.skyHorizon.value.set(horizon);
+    u.skyZenith.value.set(zenith);
+    u.sunTint.value.set(tint);
+    u.sunGlow.value = glow;
   }
   dispose() {
     this.mesh.removeFromParent();

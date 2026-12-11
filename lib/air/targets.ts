@@ -1,4 +1,6 @@
 import type { AirBattle, AirEvent, AirTarget, TargetKind, Vec3 } from './types';
+/** Mirrors weapons.BLAST_RADIUS; kept here so targets stay free of weapon imports. */
+const BLAST_RADIUS = 54;
 export const shoreline = (z: number) =>
   Math.sin(z * 0.0025) * 24 + Math.sin(z * 0.009) * 6;
 export function terrainHeight(x: number, z: number) {
@@ -12,6 +14,7 @@ export function terrainHeight(x: number, z: number) {
       (40 + 23 * Math.sin(z * 0.003) * Math.sin(x * 0.006))
   );
 }
+export const STREAK_SECONDS = 5;
 const defs: Record<TargetKind, { half: Vec3; health: number; score: number }> =
   {
     craft: { half: { x: 14, y: 5, z: 6 }, health: 58, score: 180 },
@@ -147,14 +150,23 @@ export function damageTarget(
     t.destroyedAt = b.time;
     t.velocity = { x: 0, y: 0, z: 0 };
     b.destroyed++;
-    b.score += defs[t.kind].score;
+    // Kills in quick succession build a streak worth a quarter more each, up to double.
+    b.streak = b.time <= b.streakUntil ? b.streak + 1 : 1;
+    b.streakUntil = b.time + STREAK_SECONDS;
+    b.bestStreak = Math.max(b.bestStreak, b.streak);
+    const award = Math.round(
+      (defs[t.kind].score + t.cargo * 80) *
+        (1 + 0.25 * Math.min(4, b.streak - 1)),
+    );
+    b.score += award;
     b.deniedCargo += t.cargo;
-    b.score += t.cargo * 80;
     t.cargo = 0;
     events.push({
       type: 'destroyed',
       position: impact ? { ...impact } : { ...t.position },
       kind: t.kind,
+      score: award,
+      streak: b.streak,
     });
   }
 }
@@ -163,6 +175,6 @@ export function bombBlast(b: AirBattle, p: Vec3, events: AirEvent[]) {
     const dx = Math.max(0, Math.abs(t.position.x - p.x) - t.half.x),
       dz = Math.max(0, Math.abs(t.position.z - p.z) - t.half.z);
     const d = Math.hypot(dx, dz);
-    if (d < 54) damageTarget(b, t, 220 * (1 - d / 65), events, p);
+    if (d < BLAST_RADIUS) damageTarget(b, t, 220 * (1 - d / 65), events, p);
   }
 }

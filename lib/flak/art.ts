@@ -1,6 +1,8 @@
 import * as T from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { AirArt } from '../air/art';
+import { createMuzzleFlashMesh } from '../vfx';
+import { BARRELS, EYE_UP, PIVOT } from './simulation';
 
 /** Merge static pieces by material. Propellers and the gun cradle stay separate. */
 export function consolidate(root: T.Group, a: AirArt) {
@@ -133,8 +135,8 @@ function gunmetalPbr(a: AirArt) {
         (rand() - 0.5) * 0.16;
       heights[idx] = brush + (seam ? -0.35 : 0);
       const c = Math.max(
-        95,
-        Math.min(220, Math.round(166 + heights[idx] * 48)),
+        150,
+        Math.min(250, Math.round(222 + heights[idx] * 46)),
       );
       const r = Math.max(
         85,
@@ -233,6 +235,8 @@ export class FlakArt extends AirArt {
   black = this.mat('#202622', 0.83);
   canopy: T.MeshPhysicalMaterial;
   brass = this.mat('#c5a263', 0.34);
+  stripeLight = this.mat('#e4e1d2', 0.8);
+  stripeDark = this.mat('#16191a', 0.8);
   insigniaPlate?: T.PlaneGeometry;
   insigniaMat?: T.MeshStandardMaterial;
   blurMat?: T.MeshBasicMaterial;
@@ -313,6 +317,64 @@ function wing(span: number, chord: number) {
   g.computeVertexNormals();
   return g;
 }
+/** A sleeve hugging the wing between two spanwise stations: one invasion stripe. */
+function wingBand(span: number, chord: number, from: number, to: number) {
+  const vertices: number[] = [],
+    indices: number[] = [];
+  const n = 16;
+  for (const x of [from, to]) {
+    const taper = 1 - Math.abs(x) * 0.62,
+      center = Math.abs(x) * 1.1;
+    for (let j = 0; j < n; j++) {
+      const theta = (j / n) * Math.PI * 2;
+      vertices.push(
+        x * span * 0.5,
+        Math.sin(theta) * (chord * 0.055 * taper + 0.025) + Math.abs(x) * 0.48,
+        Math.cos(theta) * (chord * 0.5 * taper + 0.02) + center,
+      );
+    }
+  }
+  const flip = (to - from) * from < 0 || from < 0;
+  for (let j = 0; j < n; j++) {
+    const k = j,
+      l = (j + 1) % n;
+    if (flip) indices.push(k, l + n, l, k, k + n, l + n);
+    else indices.push(k, l, l + n, k, l + n, k + n);
+  }
+  const g = new T.BufferGeometry();
+  g.setAttribute('position', new T.Float32BufferAttribute(vertices, 3));
+  g.setAttribute(
+    'uv',
+    new T.Float32BufferAttribute(new Float32Array(n * 4), 2),
+  );
+  g.setIndex(indices);
+  g.computeVertexNormals();
+  return g;
+}
+/** Five alternating recognition stripes on each wing, as painted for the invasion. */
+function invasionStripes(
+  a: FlakArt,
+  body: T.Group,
+  temp: <G extends T.BufferGeometry>(g: G) => G,
+  span: number,
+  chord: number,
+  at: number[],
+  start: number,
+  width: number,
+) {
+  for (const side of [-1, 1])
+    for (let i = 0; i < 5; i++) {
+      const from = side * (start + (i * width) / (span * 0.5)),
+        to = side * (start + ((i + 1) * width) / (span * 0.5));
+      a.mesh(
+        body,
+        temp(wingBand(span, chord, from, to)),
+        i % 2 ? a.stripeDark : a.stripeLight,
+        at,
+        [1, 1, 1],
+      );
+    }
+}
 function insignia(a: FlakArt) {
   if (a.insigniaMat) return a.insigniaMat;
   const canvas = document.createElement('canvas');
@@ -390,6 +452,7 @@ function fighter(a: FlakArt) {
     [0, -0.28, -0.6],
     [1, 1, 1],
   );
+  invasionStripes(a, body, temp, 11.2, 2.65, [0, -0.28, -0.6], 0.3, 0.42);
   a.mesh(body, temp(wing(4.4, 1.65)), a.olivePaint, [0, 0.2, 3.6], [1, 1, 1]);
   a.fighterFinGeo ??= a.geo(finGeometry(2.1, 1.0, 2.25, 0.14));
   a.mesh(body, a.fighterFinGeo, a.olivePaint, [0, 0.08, 3.65], [1, 1, 1]);
@@ -516,6 +579,16 @@ export function aircraft(a: FlakArt, kind: 'bomber' | 'transport' | 'fighter') {
     a.olivePaint,
     [0, -0.32, -0.7],
     [1, 1, 1],
+  );
+  invasionStripes(
+    a,
+    body,
+    temp,
+    span,
+    transport ? 4.5 : 4,
+    [0, -0.32, -0.7],
+    transport ? 0.42 : 0.5,
+    0.62,
   );
   a.mesh(
     body,
@@ -659,139 +732,360 @@ export function aircraft(a: FlakArt, kind: 'bomber' | 'transport' | 'fighter') {
   root.add(body, ...props);
   return { root, props };
 }
-export function gun(a: FlakArt) {
+/** One barrel with recoil-spring sleeve, cooling collars and a conical flash hider, along −Z from the receiver face. */
+function barrelGeometry() {
+  const p: [number, number][] = [
+    [0.0, 0.0],
+    [0.052, 0.0],
+    [0.052, 0.42],
+    [0.058, 0.43],
+    [0.058, 0.47],
+    [0.04, 0.48],
+    [0.04, 0.52],
+    [0.033, 1.9],
+    [0.039, 1.91],
+    [0.039, 1.95],
+    [0.033, 1.96],
+    [0.034, 1.98],
+    [0.07, 2.2],
+    [0.073, 2.22],
+    [0.058, 2.22],
+    [0.026, 2.0],
+  ];
+  const g = new T.LatheGeometry(
+    p.map(([r, l]) => new T.Vector2(r, l)),
+    14,
+  );
+  g.rotateX(-Math.PI / 2);
+  g.computeVertexNormals();
+  return g;
+}
+/** Side cheek of the upper carriage: a triangular plate rising to the trunnion. */
+function cheekGeometry() {
+  const s = new T.Shape();
+  s.moveTo(-0.62, -1.3);
+  s.lineTo(0.7, -1.3);
+  s.lineTo(0.3, -0.05);
+  s.quadraticCurveTo(0.22, 0.24, 0, 0.26);
+  s.quadraticCurveTo(-0.22, 0.24, -0.28, -0.05);
+  s.lineTo(-0.62, -1.3);
+  const hole = new T.Path();
+  hole.moveTo(-0.3, -1.05);
+  hole.lineTo(0.38, -1.05);
+  hole.lineTo(0.16, -0.38);
+  hole.lineTo(-0.14, -0.38);
+  hole.lineTo(-0.3, -1.05);
+  s.holes.push(hole);
+  const g = new T.ExtrudeGeometry(s, {
+    depth: 0.05,
+    bevelEnabled: false,
+    steps: 1,
+  });
+  g.translate(0, 0, -0.025);
+  // Shape X runs fore-and-aft: turn it so the plate faces sideways.
+  g.rotateY(Math.PI / 2);
+  return g;
+}
+/** Armour plate with a clipped upper outer corner, facing −Z. */
+function shieldGeometry(side: number) {
+  const s = new T.Shape();
+  s.moveTo(0, -1.05);
+  s.lineTo(side * 0.8, -1.05);
+  s.lineTo(side * 0.8, 0.02);
+  s.lineTo(side * 0.58, 0.3);
+  s.lineTo(0, 0.3);
+  s.lineTo(0, -1.05);
+  const g = new T.ExtrudeGeometry(s, {
+    depth: 0.022,
+    bevelEnabled: false,
+    steps: 1,
+  });
+  return g;
+}
+export type FlakGun = {
+  root: T.Group;
+  yaw: T.Group;
+  cradle: T.Group;
+  /** Recoiling barrel assemblies in firing order (see BARRELS). */
+  barrels: T.Group[];
+  /** Additive flash cards at each muzzle, hidden between shots. */
+  flashes: T.Mesh[];
+};
+/**
+ * 2 cm Flakvierling 38: four barrels in two rows on a common cradle, side-fed
+ * box magazines, a ring sight on the gunner's eye line and low side shields.
+ * The yaw group sits on the trunnion axis; the cradle elevates about it.
+ */
+export function gun(a: FlakArt): FlakGun {
   const base = new T.Group(),
     yaw = new T.Group(),
     cradle = new T.Group();
-  const steel = a.mat('#585f52', 0.68);
-  const gunMaps = gunmetalPbr(a);
-  steel.map = gunMaps.map;
-  steel.normalMap = gunMaps.normalMap;
-  steel.roughnessMap = gunMaps.roughnessMap;
-  steel.normalScale.set(0.45, 0.45);
-  steel.metalness = 0.58;
-  steel.userData.worldUVScale = 0.5;
-  a.mesh(base, a.cylinder, steel, [0, 4.6, 4], [1.55, 0.3, 1.55]);
-  a.mesh(base, a.cylinder, a.dark, [0, 4.8, 4], [1.15, 0.18, 1.15]);
-  for (let i = 0; i < 24; i++) {
-    const angle = (i / 24) * Math.PI * 2;
-    a.mesh(
+  const maps = gunmetalPbr(a);
+  const finish = (
+    color: string,
+    roughness: number,
+    metalness: number,
+    textured = true,
+  ) => {
+    const m = a.mat(color, roughness);
+    m.metalness = metalness;
+    if (textured) {
+      m.map = maps.map;
+      m.normalMap = maps.normalMap;
+      m.roughnessMap = maps.roughnessMap;
+      m.normalScale.set(0.22, 0.22);
+      m.userData.worldUVScale = 0.9;
+    }
+    return m;
+  };
+  // Late-war dark yellow over the carriage and shields; blued steel on the guns.
+  const paint = finish('#b9ad7c', 0.9, 0.05);
+  const steel = finish('#8a9296', 0.55, 0.45);
+  const bright = finish('#c3c7c5', 0.36, 0.8, false);
+  const blued = finish('#5a6268', 0.46, 0.55, false);
+  const black = a.mat('#1b1e21', 0.7);
+  const leather = a.mat('#4b3a2a', 0.9);
+  const temps: T.BufferGeometry[] = [];
+  const temp = <G extends T.BufferGeometry>(g: G) => {
+    temps.push(g);
+    return g;
+  };
+  const rod = (
+    parent: T.Object3D,
+    mat: T.Material,
+    p: number[],
+    radius: number,
+    length: number,
+    axis: 'x' | 'y' | 'z' = 'z',
+  ) => {
+    const m = a.mesh(parent, a.cylinder, mat, p, [radius, length, radius]);
+    if (axis === 'z') m.rotation.x = Math.PI / 2;
+    if (axis === 'x') m.rotation.z = Math.PI / 2;
+    return m;
+  };
+  // Fixed triangular ground mount on the emplacement floor (4.5 m).
+  const { x: px, y: py, z: pz } = PIVOT;
+  rod(base, paint, [px, 4.62, pz], 0.78, 0.24, 'y');
+  rod(base, steel, [px, 4.78, pz], 0.62, 0.1, 'y');
+  for (let i = 0; i < 3; i++) {
+    const angle = (i / 3) * Math.PI * 2 + Math.PI / 6;
+    const leg = a.block(
       base,
-      a.cylinder,
-      a.steel,
-      [Math.cos(angle) * 1.36, 4.77, 4 + Math.sin(angle) * 1.36],
-      [0.055, 0.09, 0.055],
+      paint,
+      [px + Math.sin(angle) * 1.25, 4.6, pz + Math.cos(angle) * 1.25],
+      [0.26, 0.16, 1.3],
+    );
+    leg.rotation.y = angle;
+    rod(
+      base,
+      steel,
+      [px + Math.sin(angle) * 1.82, 4.58, pz + Math.cos(angle) * 1.82],
+      0.2,
+      0.16,
+      'y',
+    );
+    rod(
+      base,
+      bright,
+      [px + Math.sin(angle) * 1.82, 4.72, pz + Math.cos(angle) * 1.82],
+      0.045,
+      0.28,
+      'y',
     );
   }
-  for (const side of [-1, 1]) {
-    a.block(yaw, steel, [side * 0.85, -0.45, 0], [0.22, 1.35, 0.8]);
-    a.mesh(
-      yaw,
-      a.cylinder,
-      a.steel,
-      [side * 0.86, 0, 0],
-      [0.3, 0.22, 0.3],
-    ).rotation.z = Math.PI / 2;
+  for (let i = 0; i < 18; i++) {
+    const angle = (i / 18) * Math.PI * 2;
+    rod(
+      base,
+      bright,
+      [px + Math.cos(angle) * 0.7, 4.75, pz + Math.sin(angle) * 0.7],
+      0.028,
+      0.05,
+      'y',
+    );
   }
-  for (const x of [-0.46, 0.46])
-    for (const y of [0, 0.4]) {
-      a.block(cradle, steel, [x, y, -0.45], [0.32, 0.28, 1.6]);
-      const barrel = a.mesh(
-        cradle,
-        a.cylinder,
-        a.dark,
-        [x, y, -2],
-        [0.053, 2, 0.053],
-      );
-      barrel.rotation.x = Math.PI / 2;
-      const jacket = a.mesh(
-        cradle,
-        a.cylinder,
-        steel,
-        [x, y, -1.65],
-        [0.095, 1.1, 0.095],
-      );
-      jacket.rotation.x = Math.PI / 2;
-      for (let i = 0; i < 7; i++)
-        for (const side of [-1, 1])
-          a.mesh(
-            cradle,
-            a.sphere,
-            a.black,
-            [x + side * 0.089, y, -1.2 - i * 0.14],
-            [0.008, 0.024, 0.044],
-          );
-      const brake = a.mesh(
-        cradle,
-        a.cylinder,
-        a.steel,
-        [x, y, -3],
-        [0.085, 0.19, 0.085],
-      );
-      brake.rotation.x = Math.PI / 2;
-      const bore = a.mesh(
-        cradle,
-        a.cylinder,
-        a.black,
-        [x, y, -3.105],
-        [0.06, 0.005, 0.06],
-      );
-      bore.rotation.x = Math.PI / 2;
-      a.block(
-        cradle,
-        steel,
-        [x + Math.sign(x) * 0.29, y + 0.05, -0.1],
-        [0.34, 0.34, 0.6],
-      );
-      for (let i = 0; i < 6; i++)
-        a.block(
-          cradle,
-          a.dark,
-          [x + Math.sign(x) * 0.29, y + 0.223, -0.33 + i * 0.08],
-          [0.3, 0.015, 0.017],
-        );
-      for (let i = 0; i < 5; i++)
-        a.mesh(
-          cradle,
-          a.sphere,
-          a.steel,
-          [x - 0.17, y + 0.07, -0.9 + i * 0.3],
-          [0.026, 0.025, 0.025],
-        );
-    }
-  a.block(yaw, steel, [0, -0.6, 0.8], [0.8, 0.12, 0.65]);
-  a.block(yaw, a.black, [0, -0.48, 0.85], [0.62, 0.09, 0.55]);
-  const handwheelGeos: T.BufferGeometry[] = [];
+  // Upper carriage: turntable, pillar, side cheeks and trunnion bearings.
+  rod(yaw, paint, [0, -1.42, 0], 0.58, 0.14, 'y');
+  rod(yaw, steel, [0, -1.33, 0], 0.5, 0.06, 'y');
+  a.block(yaw, paint, [0, -1.28, 0.1], [1.5, 0.07, 1.7]);
+  const cheek = temp(cheekGeometry());
   for (const side of [-1, 1]) {
-    const wheelGeo = new T.TorusGeometry(0.27, 0.023, 6, 24);
-    handwheelGeos.push(wheelGeo);
+    a.mesh(yaw, cheek, paint, [side * 0.72, 0, 0], [1, 1, 1]);
+    rod(yaw, steel, [side * 0.76, 0, 0], 0.2, 0.1, 'x');
+    rod(yaw, bright, [side * 0.82, 0, 0], 0.07, 0.06, 'x');
+    for (let i = 0; i < 6; i++) {
+      const angle = (i / 6) * Math.PI * 2;
+      rod(
+        yaw,
+        bright,
+        [side * 0.815, Math.sin(angle) * 0.15, Math.cos(angle) * 0.15],
+        0.016,
+        0.03,
+        'x',
+      );
+    }
+    // Low armour either side of the barrels, with a raked outer wing.
+    const plate = a.mesh(
+      yaw,
+      temp(shieldGeometry(side)),
+      paint,
+      [side * 0.66, 0, -1.0],
+      [1, 1, 1],
+    );
+    plate.rotation.y = -side * 0.28;
+    // Rivet lines along the top and inner edges, on the gunner's side.
+    for (let i = 0; i < 9; i++) {
+      const top = i < 5;
+      const rx = top ? 0.06 + i * 0.12 : 0.05;
+      const y = top ? 0.24 : 0.12 - (i - 5) * 0.26;
+      a.mesh(
+        yaw,
+        a.sphere,
+        bright,
+        [
+          side * (0.66 + rx * Math.cos(0.28)),
+          y,
+          -1.0 + 0.026 + rx * Math.sin(0.28),
+        ],
+        [0.016, 0.016, 0.009],
+      );
+    }
+    // Shield stay back to the cheek.
+    const stay = a.block(
+      yaw,
+      steel,
+      [side * 0.98, -0.5, -0.42],
+      [0.03, 0.03, 0.86],
+    );
+    stay.rotation.y = side * 0.42;
+  }
+  // The two laying handwheels, low on the carriage and clear of the gunner's view.
+  const wheelGeo = temp(new T.TorusGeometry(0.17, 0.016, 6, 20));
+  for (const side of [-1, 1]) {
     const wheel = a.mesh(
       yaw,
       wheelGeo,
-      a.dark,
-      [side * 0.8, -0.35, 1],
+      blued,
+      [side * 0.52, -0.78, 0.3],
       [1, 1, 1],
     );
     wheel.rotation.y = Math.PI / 2;
     for (let i = 0; i < 3; i++) {
       const spoke = a.block(
         yaw,
-        a.steel,
-        [side * 0.8, -0.35, 1],
-        [0.03, 0.5, 0.025],
+        steel,
+        [side * 0.52, -0.78, 0.3],
+        [0.018, 0.33, 0.018],
       );
       spoke.rotation.x = (i * Math.PI) / 3;
     }
-    a.block(yaw, a.dark, [side * 0.53, -0.65, 1.4], [0.12, 0.14, 0.38]);
+    rod(yaw, steel, [side * 0.62, -0.78, 0.3], 0.022, 0.22, 'x');
+    rod(yaw, leather, [side * 0.52, -0.63, 0.3], 0.02, 0.09, 'x');
+  }
+  // Cradle: saddle, trunnion tube and the elevating arcs.
+  rod(cradle, steel, [0, 0, 0], 0.085, 1.5, 'x');
+  rod(cradle, steel, [0, 0.06, 0.02], 0.035, 1.16, 'x');
+  rod(cradle, steel, [0, 0.06, -0.4], 0.03, 1.16, 'x');
+  a.block(cradle, paint, [0, 0.05, -0.36], [0.12, 0.44, 0.84]);
+  a.block(cradle, steel, [0, 0.05, -0.8], [1.1, 0.07, 0.06]);
+  a.block(cradle, steel, [0, 0.21, -0.8], [0.62, 0.05, 0.05]);
+  const arcGeo = temp(new T.TorusGeometry(0.5, 0.03, 6, 20, Math.PI * 0.62));
+  for (const side of [-1, 1]) {
+    const arc = a.mesh(cradle, arcGeo, steel, [side * 0.6, 0, 0], [1, 1, 1]);
+    arc.rotation.set(0, Math.PI / 2, 0);
+    arc.rotation.x = Math.PI * 0.86;
+  }
+  const barrelGeo = a.geo(barrelGeometry());
+  const barrels: T.Group[] = [];
+  const flashes: T.Mesh[] = [];
+  for (const [x, y] of BARRELS) {
+    {
+      const out = Math.sign(x);
+      // Receiver, top cover, cocking slide and rear buffer.
+      a.block(cradle, blued, [x, y, -0.36], [0.15, 0.17, 0.98]);
+      a.block(cradle, steel, [x, y + 0.092, -0.3], [0.11, 0.02, 0.62]);
+      a.block(
+        cradle,
+        bright,
+        [x + out * 0.08, y + 0.02, -0.12],
+        [0.02, 0.03, 0.3],
+      );
+      rod(cradle, steel, [x, y, 0.17], 0.05, 0.12);
+      rod(cradle, black, [x, y, 0.24], 0.036, 0.03);
+      rod(cradle, bright, [x + out * 0.1, y + 0.03, 0.02], 0.012, 0.07, 'x');
+      for (let i = 0; i < 4; i++)
+        a.mesh(
+          cradle,
+          a.sphere,
+          bright,
+          [x - out * 0.03, y + 0.104, -0.56 + i * 0.16],
+          [0.011, 0.006, 0.011],
+        );
+      // Side-fed twenty-round box magazine, curved slightly rearward.
+      const mag = a.block(
+        cradle,
+        steel,
+        [x + out * 0.235, y - 0.005, -0.5],
+        [0.32, 0.055, 0.14],
+      );
+      mag.rotation.y = out * 0.08;
+      a.block(
+        cradle,
+        black,
+        [x + out * 0.4, y - 0.005, -0.487],
+        [0.012, 0.065, 0.15],
+      ).rotation.y = out * 0.08;
+      a.block(cradle, blued, [x + out * 0.095, y, -0.5], [0.05, 0.09, 0.19]);
+      // Ejection chute under the receiver.
+      a.block(cradle, black, [x, y - 0.1, -0.42], [0.09, 0.04, 0.2]);
+      const barrel = new T.Group();
+      const tube = new T.Mesh(barrelGeo, blued);
+      tube.castShadow = tube.receiveShadow = true;
+      barrel.add(tube);
+      barrel.position.set(x, y, -0.8);
+      const flash = createMuzzleFlashMesh(1.55);
+      flash.position.set(0, 0, -2.2);
+      flash.visible = false;
+      flash.frustumCulled = false;
+      a.geometries.add(flash.geometry);
+      a.materials.add(flash.material as T.Material);
+      barrel.add(flash);
+      barrels.push(barrel);
+      flashes.push(flash);
+    }
+  }
+  // Ring sight on the gunner's eye line above the trunnion axis.
+  const eyeLine = EYE_UP;
+  const sightZ = -0.3;
+  a.block(cradle, steel, [0, 0.54, sightZ], [0.026, 0.55, 0.026]);
+  a.block(cradle, steel, [0, 0.29, sightZ + 0.12], [0.03, 0.03, 0.26]);
+  const ringGeo = temp(new T.TorusGeometry(0.105, 0.0042, 6, 48));
+  const innerGeo = temp(new T.TorusGeometry(0.045, 0.0034, 6, 32));
+  a.mesh(cradle, ringGeo, black, [0, eyeLine, sightZ], [1, 1, 1]);
+  a.mesh(cradle, innerGeo, black, [0, eyeLine, sightZ], [1, 1, 1]);
+  for (const side of [-1, 1]) {
+    a.block(
+      cradle,
+      black,
+      [side * 0.075, eyeLine, sightZ],
+      [0.06, 0.0034, 0.0034],
+    );
+    a.block(
+      cradle,
+      black,
+      [0, eyeLine + side * 0.075, sightZ],
+      [0.0034, 0.06, 0.0034],
+    );
   }
   consolidate(base, a);
   consolidate(yaw, a);
   consolidate(cradle, a);
-  handwheelGeos.forEach((g) => g.dispose());
+  temps.forEach((g) => g.dispose());
+  cradle.add(...barrels);
   yaw.add(cradle);
-  yaw.position.set(0, 5.9, 4);
+  yaw.position.set(px, py, pz);
   base.add(yaw);
-  return { root: base, yaw, cradle };
+  return { root: base, yaw, cradle, barrels, flashes };
 }
 export function paratrooper(a: FlakArt) {
   const root = new T.Group(),
@@ -823,7 +1117,7 @@ export function paratrooper(a: FlakArt) {
   const canopy = new T.Group();
   canopy.name = 'canopy';
   if (!a.trooperFabric) {
-    a.trooperFabric = a.mat('#c1bda0', 0.98);
+    a.trooperFabric = a.mat('#e9e4cc', 0.95);
     a.trooperFabric.side = T.DoubleSide;
   }
   a.trooperDome ??= a.geo(
