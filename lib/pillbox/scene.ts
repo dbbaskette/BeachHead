@@ -1,3 +1,4 @@
+import { AIM_PLANE_HEIGHT, boundBeachSwipe } from './swipe-bounds';
 import { BeachPhoneSight } from './phone-sight';
 import {
   BEACH_PHONE_QUERY,
@@ -250,7 +251,10 @@ export class PillboxScene {
   private phoneSight: BeachPhoneSight | null = null;
   private phoneZoom = false;
   private raycaster = new THREE.Raycaster();
-  private aimPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -1);
+  private aimPlane = new THREE.Plane(
+    new THREE.Vector3(0, 1, 0),
+    -AIM_PLANE_HEIGHT,
+  );
   private width = 1;
   private height = 1;
   private observer: ResizeObserver;
@@ -1159,13 +1163,22 @@ export class PillboxScene {
 
   aimTouch(clientX: number, clientY: number) {
     const point = this.aim(clientX, clientY, this.phoneSight?.reference);
-    return point &&
+    if (
+      point &&
       point.x >= AIM_BOUNDS.minX &&
       point.x <= AIM_BOUNDS.maxX &&
       point.z >= AIM_BOUNDS.minZ &&
       point.z <= AIM_BOUNDS.maxZ
-      ? point
-      : null;
+    )
+      return point;
+
+    // A ray may leave the beach or a moving craft between input events.
+    // Re-anchor the cursor on the pick plane so the next swipe starts at the boundary.
+    return boundBeachSwipe(
+      this.raycaster.ray,
+      this.phoneSight?.reference ?? this.camera,
+      this.getRect(),
+    );
   }
 
   event(event: PillboxEvent) {

@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as THREE from 'three';
+import { BeachPhoneSight } from './phone-sight';
+import { boundBeachSwipe } from './swipe-bounds';
+import { AIM_BOUNDS } from './types';
 import { PointerAim } from './pointer-aim';
 import { LandingCraftRenderer } from './landing-craft';
 import { createPillboxBattle } from './simulation';
@@ -106,18 +109,48 @@ void test('touch events coalesce into one pick without losing fine drag distance
   assert.deepEqual(pointer.screen({ left: 0, top: 0 }), { x: 115, y: 192.5 });
 });
 
-void test('touch aim stops at the reachable edge and reverses without dead travel', () => {
+void test('diagonal swipes slide along the far shoreline and reverse immediately after a lift', () => {
   const pointer = new PointerAim();
-  const pick = (x: number, y: number) =>
-    x <= 100 && x >= 0 && y >= 50 ? { x, z: -y } : null;
-  pointer.moveRelative(60, 0, { x: 80, y: 100 });
-  const edge = pointer.resolve(pick)!;
-  assert.ok(edge.x <= 100 && edge.x > 99.5);
-  pointer.moveRelative(-3, 0, { x: 0, y: 0 });
-  const reversed = pointer.resolve(pick)!;
-  assert.ok(Math.abs(reversed.x - (edge.x - 3)) < 1e-8);
+  const rect = { left: 12, top: 30, width: 390, height: 844 };
+  const origin = {
+    x: rect.left + rect.width / 2,
+    y: rect.top + rect.height / 2,
+  };
+  const sight = new BeachPhoneSight();
+  sight.resize(rect.width, rect.height);
+  const raycaster = new THREE.Raycaster();
+  const swipe = (dx: number, dy: number) => {
+    pointer.moveRelative(dx, dy, origin);
+    return pointer.resolve(
+      () => null,
+      (x, y) => {
+        raycaster.setFromCamera(
+          new THREE.Vector2(
+            (2 * (x - rect.left)) / rect.width - 1,
+            1 - (2 * (y - rect.top)) / rect.height,
+          ),
+          sight.reference,
+        );
+        return boundBeachSwipe(raycaster.ray, sight.reference, rect);
+      },
+    )!;
+  };
+
+  assert.ok(Math.abs(swipe(0, -240).z - AIM_BOUNDS.minZ) < 1e-8);
+  const along = swipe(32, -8);
+  assert.ok(Math.abs(along.z - AIM_BOUNDS.minZ) < 1e-8);
+  assert.ok(along.x > 0);
+  const back = swipe(-1, 1);
+  assert.ok(back.x < along.x && back.z > along.z);
+
+  const corner = swipe(12000, -400);
+  assert.equal(corner.x, AIM_BOUNDS.maxX);
+  assert.ok(Math.abs(corner.z - AIM_BOUNDS.minZ) < 1e-8);
+  const reverse = swipe(-4, 2);
+  assert.ok(reverse.x < corner.x && reverse.z > corner.z);
+
   pointer.clear();
-  assert.equal(pointer.screen({ left: 0, top: 0 }), null);
-  pointer.moveRelative(1, 1, { x: 10, y: 60 });
-  assert.deepEqual(pointer.resolve(pick), { x: 11, z: -61 });
+  assert.equal(pointer.screen(rect), null);
+  const reset = swipe(0, 0);
+  assert.ok(Math.abs(reset.x) < 1e-6 && Math.abs(reset.z + 70) < 1e-6);
 });
