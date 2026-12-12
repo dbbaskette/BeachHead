@@ -299,7 +299,31 @@ function breakCover(s: TankState, c: Cover, damage: number, at: Point) {
     return;
   }
   c.health -= damage;
+  const normal = coverNormal(c, at);
   if (c.health <= 0 && c.kind === 'house') s.stats.buildings++;
+  else if (c.kind === 'house' && damage > 2 && !normal.y) {
+    const holes = c.breaches ?? [];
+    const radius = Math.min(2.25, 0.85 + damage * 0.014);
+    // Repeated hits tear out more of the same opening. Separate hits stay
+    // separate, even around a corner of the same house.
+    const previous = holes.find(
+      (h) =>
+        h.normal.x === normal.x &&
+        h.normal.z === normal.z &&
+        Math.hypot(at.x - h.at.x, at.y - h.at.y, at.z - h.at.z) <
+          (radius + h.radius) * 0.65,
+    );
+    c.breaches = [
+      ...holes.filter((h) => h !== previous),
+      {
+        at: previous?.at ?? { ...at },
+        normal,
+        radius: previous
+          ? Math.min(3.6, Math.hypot(previous.radius, radius) + 0.2)
+          : radius,
+      },
+    ];
+  }
   event(
     s,
     c.health <= 0 ? 'destroy' : 'impact',
@@ -308,7 +332,7 @@ function breakCover(s: TankState, c: Cover, damage: number, at: Point) {
     {
       surface: c.kind === 'fence' ? 'wood' : 'masonry',
       coverId: c.id,
-      normal: coverNormal(c, at),
+      normal,
     },
   );
 }

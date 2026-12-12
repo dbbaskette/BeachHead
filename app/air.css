@@ -378,3 +378,65 @@
     min-width: 60px;
   }
 }
+.air-game .air-bomb-button {
+  touch-action: none;
+  -webkit-touch-callout: none;
+  user-select: none;
+}
+.air-touch .air-bomb-button {
+  width: 108px;
+  justify-content: center;
+}
+.air-game .air-bomb-button:disabled {
+  opacity: 0.9;
+  background: #243338de;
+  border-color: #abb3ad;
+  color: white;
+}
+.air-game .air-drop-status {
+  background: #302617eb;
+  color: #ffdf91;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  box-shadow: inset 0 0 0 1px #ffdf9180;
+}
+.air-level {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+}
+.air-level input {
+  width: 20px;
+  height: 20px;
+  accent-color: #ffdf91;
+}
+.air-falling {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 4;
+  visibility: hidden;
+  pointer-events: none;
+  width: 14px;
+  height: 14px;
+  border: 2px solid #ffdf91;
+  border-radius: 50%;
+  box-shadow:
+    0 0 4px #1b150f,
+    inset 0 0 3px #1b150f;
+}
+.air-falling::after {
+  content: '';
+  position: absolute;
+  top: 14px;
+  left: 1px;
+  width: 8px;
+  height: 8px;
+  border: solid #ffdf91;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+  filter: drop-shadow(1px 1px 2px #1b150f);
+}

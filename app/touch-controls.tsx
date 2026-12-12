@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { touchGain } from '@/lib/settings';
-import { Crosshair, Move } from 'lucide-react';
+import { Crosshair, Move, MoveHorizontal } from 'lucide-react';
 import {
   thumbAxis,
   TouchDrag,
@@ -24,6 +24,7 @@ export function useTouchLayout(query = TOUCH_LAYOUT_QUERY) {
 export function TouchControls({
   onAim,
   onAimDrag,
+  horizontal = false,
   aimLabel,
   aimAriaLabel,
   onFire,
@@ -35,6 +36,7 @@ export function TouchControls({
 }: {
   onAim: (axis: TouchAxis) => void;
   onAimDrag?: (delta: TouchAxis) => void;
+  horizontal?: boolean;
   aimLabel?: string;
   aimAriaLabel?: string;
   onFire: (held: boolean) => void;
@@ -76,7 +78,7 @@ export function TouchControls({
     const delta = aimGesture.current.move(e.pointerId, e.clientX, e.clientY);
     if (!delta) return;
     const dx = e.clientX - aimOrigin.current.x;
-    const dy = e.clientY - aimOrigin.current.y;
+    const dy = horizontal ? 0 : e.clientY - aimOrigin.current.y;
     const distance = Math.hypot(dx, dy);
     const scale = distance > 32 ? 32 / distance : 1;
     setStick({ x: dx * scale, y: dy * scale });
@@ -115,7 +117,11 @@ export function TouchControls({
         }}
         onBlur={stopAim}
       >
-        <Move size={46} aria-hidden="true" />
+        {horizontal ? (
+          <MoveHorizontal size={46} aria-hidden="true" />
+        ) : (
+          <Move size={46} aria-hidden="true" />
+        )}
         <i style={{ transform: `translate(${stick.x}px, ${stick.y}px)` }} />
         <span>{aimLabel ?? (onAimDrag ? 'Swipe to aim' : 'Aim')}</span>
       </button>

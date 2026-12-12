@@ -1,5 +1,8 @@
 export type Point = { x: number; y: number; z: number };
+export type Breach = { at: Point; normal: Point; radius: number };
 export type Cover = Point & {
+  /** Damage to the facade survives the short-lived hit effects. */
+  breaches?: Breach[];
   id: number;
   kind: 'house' | 'wall' | 'fence' | 'hedge' | 'church' | 'wreck';
   w: number;

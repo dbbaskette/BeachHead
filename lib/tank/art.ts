@@ -1361,20 +1361,44 @@ export function makeCover(a: TankArt, c: Cover) {
       : a.wood;
     const street = c.x > 0 ? -1 : 1;
     const shop = [2, 3, 6, 9].indexOf(c.id);
-    // Separate wall shells allow individual masonry panels to lose support.
-    for (const side of [-1, 1]) {
-      a.soft(
-        intact,
-        wall,
-        [side * (c.w / 2 - 0.35), c.h / 2, 0],
-        [0.7, c.h, c.d],
-      );
-      a.soft(
-        intact,
-        wall,
-        [0, c.h / 2, side * (c.d / 2 - 0.35)],
-        [c.w, c.h, 0.7],
-      );
+    // Shared, uneven fracture lines keep the plaster continuous until the hit.
+    // The same geometry is batched into the intact house and the moving pieces.
+    for (let face = 0; face < 4; face++) {
+      const side = face % 2 ? 1 : -1;
+      const length = face < 2 ? c.d : c.w;
+      for (let col = 0; col < 3; col++) {
+        for (let row = 0; row < 2; row++) {
+          const panel = temp(
+            new T.BoxGeometry(length / 3, c.h / 2, 0.7, 4, 4, 1),
+          );
+          const pos = panel.getAttribute('position');
+          for (let i = 0; i < pos.count; i++) {
+            const x = pos.getX(i),
+              y = pos.getY(i);
+            const u = col + 0.5 + (x * 3) / length;
+            const v = row + 0.5 + (y * 2) / c.h;
+            const phase = c.id + face * 4.3 + u * 4 + v * 7;
+            pos.setXY(
+              i,
+              x + (u < 0.01 || u > 2.99 ? 0 : 0.42 * Math.sin(phase)),
+              y + (v < 0.01 || v > 1.99 ? 0 : 0.36 * Math.cos(phase * 1.7)),
+            );
+          }
+          panel.computeVertexNormals();
+          const along = ((col - 1) * length) / 3;
+          const y = ((row + 0.5) * c.h) / 2;
+          const m = a.mesh(
+            intact,
+            panel,
+            wall,
+            face < 2
+              ? [side * (c.w / 2 - 0.35), y, along]
+              : [along, y, side * (c.d / 2 - 0.35)],
+            [1, 1, 1],
+          );
+          if (face < 2) m.rotation.y = -Math.PI / 2;
+        }
+      }
     }
     const profile = new T.Shape();
     profile.moveTo(-c.w / 2 - 0.5, 0);
@@ -1396,13 +1420,15 @@ export function makeCover(a: TankArt, c: Cover) {
         [0, c.h, (side * c.d) / 2 - (side > 0 ? 0.5 : 0)],
         [1, 1, 1],
       );
-      const roof = a.soft(
-        intact,
-        roofMat,
-        [side * (c.w / 4 + 0.25), c.h + 1.65, 0],
-        [Math.hypot(c.w / 2 + 0.5, 3.3), 0.23, c.d + 1],
-      );
-      roof.rotation.z = -side * Math.atan2(3.3, c.w / 2 + 0.5);
+      for (let section = -1; section <= 1; section++) {
+        const roof = a.block(
+          intact,
+          roofMat,
+          [side * (c.w / 4 + 0.25), c.h + 1.65, (section * (c.d + 1)) / 3],
+          [Math.hypot(c.w / 2 + 0.5, 3.3), 0.23, (c.d + 1) / 3],
+        );
+        roof.rotation.z = -side * Math.atan2(3.3, c.w / 2 + 0.5);
+      }
     }
     a.soft(intact, a.stone, [c.w * 0.27, c.h + 2.5, 0], [1, 3, 1.1]);
     a.block(intact, roofMat, [c.w * 0.27, c.h + 4.15, 0], [0.5, 0.5, 0.5]);
@@ -1660,16 +1686,36 @@ export function makeCover(a: TankArt, c: Cover) {
         );
         beam.rotation.z = -side * Math.atan2(3.3, c.w / 2);
       }
+    const clay = a.cachedMat('#ba694d', 0.98);
+    clay.map = a.stone.map;
+    clay.normalMap = a.stone.normalMap;
     // Jagged masonry courses leave uneven openings, rather than a rectangular fence.
     for (let side = 0; side < 4; side++) {
       const width = side < 2 ? c.d : c.w;
       const profile = new T.Shape();
       profile.moveTo(-width / 2, 0);
       profile.lineTo(width / 2, 0);
-      for (let j = 8; j >= 0; j--) {
+      const sections = Math.ceil(width / 0.72);
+      const edge = (side % 2 ? 1 : -1) * (side < 2 ? c.w : c.d) * 0.45;
+      for (let j = sections; j > 0; j--) {
+        const phase = j * 0.39 + side * 1.9 + c.id;
         const height =
-          0.35 + Math.abs(Math.sin(j * 2.7 + side * 1.9 + c.id)) * 2.5;
-        profile.lineTo((j / 8 - 0.5) * width, height);
+          0.4 + Math.abs(Math.sin(phase)) * 1.85 + Math.sin(phase * 18) * 0.32;
+        const x = (j / sections - 0.5) * width;
+        profile.lineTo(x, height);
+        profile.lineTo(x - width / sections, height + 0.14 * Math.sin(j));
+        const along = x - width / sections / 2;
+        const brick = a.block(
+          ruin,
+          j % 3 ? clay : a.stone,
+          side < 2 ? [edge + 0.4, height, -along] : [along, height, edge + 0.4],
+          [0.72, 0.33, 0.73],
+        );
+        brick.rotation.set(
+          0.22 * Math.sin(j),
+          0.28 * Math.cos(j),
+          Math.cos(phase * 4) * 0.25,
+        );
       }
       profile.closePath();
       const broken = temp(
@@ -1683,9 +1729,7 @@ export function makeCover(a: TankArt, c: Cover) {
         ruin,
         broken,
         wall,
-        side < 2
-          ? [(side === 0 ? -1 : 1) * c.w * 0.43, 0, 0]
-          : [0, 0, (side === 2 ? -1 : 1) * c.d * 0.44],
+        side < 2 ? [edge, 0, 0] : [0, 0, edge],
         [1, 1, 1],
       );
       if (side < 2) stub.rotation.y = Math.PI / 2;
@@ -1723,7 +1767,21 @@ export function makeCover(a: TankArt, c: Cover) {
         [-c.w * 0.3 + i * 2.3, 1, 0],
         [0.24, 0.25, c.d * 0.8],
       );
-      beam.rotation.z = i * 0.22;
+      beam.rotation.set((i - 1.5) * 0.1, Math.sin(i * 2.3) * 0.75, i * 0.22);
+    }
+    // Broken brickwork spills past the remaining footings into the road.
+    for (let i = 0; i < 92; i++) {
+      const phase = i * 2.399 + c.id;
+      const edge = (i % 4 < 2 ? c.w : c.d) * (i % 2 ? -0.5 : 0.5);
+      const along = Math.sin(phase) * (i % 4 < 2 ? c.d : c.w) * 0.48;
+      const out = edge + Math.cos(phase * 3.6) * 1.9;
+      const brick = a.block(
+        ruin,
+        i % 3 ? clay : a.stone,
+        i % 4 < 2 ? [out, 0.15, along] : [along, 0.15, out],
+        [0.55 + 0.13 * (i % 3), 0.26, 0.36],
+      );
+      brick.rotation.set(0.22 * Math.cos(i), phase, 0.38 * Math.sin(i));
     }
   } else if (c.kind === 'church') {
     buildChurch(a, c, intact, temp);
@@ -1815,40 +1873,46 @@ export function makeCover(a: TankArt, c: Cover) {
     }
   }
   if (c.kind === 'house') {
-    // Wall footings and two separate roof slopes retain their own rigid motion.
-    const pivots = [
-      [-c.w / 2, 0, 0],
-      [c.w / 2, 0, 0],
-      [0, 0, -c.d / 2],
-      [0, 0, c.d / 2],
-      [0, c.h, 0],
-      [0, c.h, 0],
-    ];
-    for (const p of pivots) {
+    // Three bays of six pieces (four lower walls and two roof slopes),
+    // followed by the twelve independent upper wall sections.
+    for (let i = 0; i < 30; i++) {
       const group = new T.Group();
-      group.position.set(...(p as [number, number, number]));
+      const upper = i >= 18;
+      const face = upper ? (i - 18) % 4 : i % 6;
+      const bay = Math.floor(upper ? (i - 18) / 4 : i / 6) - 1;
+      const side = face % 2 ? 1 : -1;
+      if (face < 2) group.position.set((side * c.w) / 2, 0, (bay * c.d) / 3);
+      else if (face < 4)
+        group.position.set((bay * c.w) / 3, 0, (side * c.d) / 2);
+      else group.position.set((side * c.w) / 4, c.h, (bay * c.d) / 3);
+      if (upper) group.position.y = c.h / 2;
       collapseParts.push(group);
     }
     for (const child of intact.children.slice()) {
       const p = child.position;
-      const index =
-        p.y >= c.h - 0.3
+      const gable = p.y === c.h && Math.abs(p.z) >= c.d / 2 - 0.51;
+      const face =
+        p.y >= c.h && !gable
           ? p.x < 0
             ? 4
             : 5
-          : Math.abs(p.x) / (c.w / 2) > Math.abs(p.z) / (c.d / 2)
+          : Math.abs(p.x / c.w) > Math.abs(p.z / c.d)
             ? p.x < 0
               ? 0
               : 1
             : p.z < 0
               ? 2
               : 3;
+      const along = face === 2 || face === 3 ? p.x / c.w : p.z / c.d;
+      const bay = Math.min(2, Math.max(0, Math.round(along * 3) + 1));
+      const index =
+        face < 4 && p.y >= c.h / 2 ? 18 + bay * 4 + face : bay * 6 + face;
       child.position.sub(collapseParts[index].position);
       collapseParts[index].add(child);
     }
     for (const group of collapseParts) {
-      consolidateTank(group, a);
       fractured.add(group);
+      consolidateTank(group, a);
       intact.add(group.clone(true));
     }
     // Ordinary gameplay retains one draw per material; fracture batches render only during collapse.
@@ -1856,7 +1920,14 @@ export function makeCover(a: TankArt, c: Cover) {
   } else consolidateTank(intact, a);
   consolidateTank(ruin, a);
   temps.forEach((g) => g.dispose());
-  return { root, intact, ruin, collapseParts, fractured };
+  return {
+    root,
+    intact,
+    ruin,
+    collapseParts,
+    origins: collapseParts.map((part) => part.position.clone()),
+    fractured,
+  };
 }
 /** Field-grey infantryman, optionally kneeling behind a gun shield. */
 function enemySoldier(
