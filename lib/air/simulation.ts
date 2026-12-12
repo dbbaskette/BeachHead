@@ -84,9 +84,7 @@ export function stepAir(
   }
   const firing = b.phase === 'attack' && input.fire && !b.overheated;
   if (firing && b.gunCooldown === 0) {
-    // A repeating four-shot pattern walks the burst around the aim point.
-    const walk = b.aircraft.aim ? ((b.shots / 2) % 4) - 1.5 : 0;
-    const solutions = gunSolutions(b.aircraft, b.aircraft.aim, walk * 0.0035);
+    const solutions = gunSolutions(b.aircraft);
     b.gunCooldown = 0.12;
     b.heat = Math.min(100, b.heat + 3.3);
     b.shots += 2;
@@ -95,7 +93,6 @@ export function stepAir(
         ...s,
         id: ++b.serial,
         position: { ...s.origin },
-        kind: 'gun',
         age: 0,
         life: 2,
         rack: 0,
@@ -251,7 +248,7 @@ export function stepAir(
     b.status = success ? 'won' : 'lost';
     b.outcome = success
       ? 'Command transport destroyed. You brought the aircraft home. The landing force is disrupted.'
-      : 'The command transport escaped. On the final pass, hold the bomb ring on the striped transport and release when it turns red.';
+      : 'The command transport escaped. On the final pass, steer into line with the striped transport and tap Bomb when DROP flashes green.';
   }
   return events;
 }

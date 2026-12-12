@@ -53,10 +53,6 @@
     #f0f6dc 31px
   );
 }
-/* Keep the sight neutral. Red is reserved for danger. */
-.air-gun-sight.locked {
-  border-color: #ffe0a2;
-}
 .air-bomb-sight {
   width: 14px;
   height: 14px;
@@ -71,9 +67,9 @@
 }
 .air-bomb-sight span {
   position: absolute;
-  left: 50%;
-  top: -30px;
-  transform: translateX(-50%);
+  left: 44px;
+  top: 50%;
+  transform: translateY(-50%);
   padding: 3px 9px 2px;
   font-size: 12px;
   font-weight: 700;
@@ -83,6 +79,10 @@
   border: 1px solid #86ffc4;
   border-radius: 3px;
   opacity: 0;
+}
+.air-bomb-sight.label-left span {
+  left: auto;
+  right: 44px;
 }
 .air-bomb-sight.locked i {
   background: #68ffae;

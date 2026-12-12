@@ -8,10 +8,10 @@ Audio reuses `pillbox-machine-gun-fire.mp3`, the modified **Light Machine Gun** 
 
 ## Arcade physics contract
 
-- World units are meters. Forward travel is 65 m/s (about 126 knots). Each attack lasts 40 seconds; the approach is 6 seconds, turns 6 seconds each, and exit 8 seconds. Total: about 146 seconds.
-- Bank/lateral travel and altitude follow damped controls in a bounded corridor. This is guided arcade flight, not a lift/drag or engine-power simulation. Turns are guided curves. The pilot camera exaggerates visibility; model scale, lateral boat drift and effects are tuned for playability.
-- Guns are depressed toward a shared convergence point 500 m ahead and 155 m below. Each actual muzzle launches at 640 m/s plus aircraft velocity. The gun sight uses the same ballistic path; if it has no nearby surface crossing, it shows a point along that path.
-- Six bombs alternate physical racks. Release snapshots aircraft velocity; later steering does not move an airborne bomb. Gravity is 9.81 m/s², without drag or wind. Prediction and collision share that path. Targets use swept box colliders; blasts use horizontal distance to those bounds, with a 54 m outer radius. Visual detail is finer than the colliders.
+- The first attack lasts 44 seconds after a four-second approach. The two later passes last 40 seconds each, with six-second turns and an eight-second exit.
+- Guided arcade flight limits lateral movement and altitude. The plane banks and pitches in response to steering, then holds a shallow attack angle while the game maintains altitude. A tap sets a lateral destination once. Moving boats never update it.
+- The two shot streams share a fixed point in the aircraft model’s coordinate system. The white sight follows their center line. Neither the pointer nor the target list determines their direction.
+- Four bombs per pass alternate between racks. Each release copies the plane’s motion at that instant. The amber ring previews the same path used for collision, and the green cue compares that prediction with moving game objects. The cue cannot change a release.
 - Flak fires at a fixed predicted position, with a 2.35-second fuse and 6.8-second battery cadence. The first shot is no earlier than 8 seconds into the mission. Damage is limited to a 25 m burst radius, up to 10 integrity points. Destroying a battery stops new shots but does not erase shells already airborne.
 - Projectiles, target health, scoring and mission clocks run at fixed 60 Hz. The renderer, reticles and effects cannot alter a hit. Bombs have a 12-second lifetime, and the final result waits for committed bombs.
 

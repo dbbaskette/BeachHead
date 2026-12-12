@@ -20,7 +20,8 @@ import { TouchDrag } from '@/lib/touch-input';
 import { AirControls } from '@/lib/air/input';
 import { createAirBattle, startAirBattle, stepAir } from '@/lib/air/simulation';
 import {
-  AIM_NEAR,
+  steerToLane,
+  steerRelative,
   settleFlight,
   BOMBS_PER_PASS,
   passSeconds,
@@ -40,8 +41,6 @@ const names: Record<TargetKind, string> = {
   flak: 'Flak battery',
   command: 'Command transport',
 };
-/** Where the sight rests when no stick, key or finger is steering it (screen NDC). */
-const REST = { x: 0, y: 0.1 };
 type Kill = { id: number; label: string; score: number; streak: number };
 
 const passes = ['Across the bay', 'Along the beach', 'Break the landing'];
@@ -98,14 +97,10 @@ export default function AirGame({
     controls = useRef(new AirControls()),
     drag = useRef(new TouchDrag());
   const reduced = useRef(false),
-    selected = useRef<string | null>(null),
     damageFlash = useRef<HTMLDivElement>(null);
-  // One virtual sight for every input: the mouse places it, sticks and keys deflect it from rest.
-  const cursor = useRef({ ...REST }),
-    mouseAim = useRef(false),
-    dragOrigin = useRef<{ x: number; y: number } | null>(null),
+  const mouse = useRef<{ x: number; y: number } | null>(null),
+    dragOrigin = useRef<{ x: number; y: number; moved: boolean } | null>(null),
     dragOffset = useRef({ x: 0, y: 0 }),
-    touchRef = useRef(false),
     killId = useRef(0);
   const [view, setView] = useState<AirView>('chase'),
     [kills, setKills] = useState<Kill[]>([]);
@@ -126,7 +121,7 @@ export default function AirGame({
   };
   const resetInput = () => {
     controls.current.reset();
-    selected.current = null;
+    mouse.current = null;
     drag.current.clear();
     dragOrigin.current = null;
     dragOffset.current = { x: 0, y: 0 };
@@ -146,8 +141,6 @@ export default function AirGame({
   };
   const start = () => {
     resetInput();
-    cursor.current = { ...REST };
-    mouseAim.current = false;
     setKills([]);
     battle.current = startAirBattle();
     scene.current?.reset();
@@ -215,12 +208,6 @@ export default function AirGame({
         ].includes(e.code)
       ) {
         e.preventDefault();
-        if (
-          e.code !== 'KeyF' &&
-          e.code !== 'Space' &&
-          !e.code.startsWith('Shift')
-        )
-          mouseAim.current = false;
         controls.current.press(e.code, e.repeat);
       } else if (e.code === 'KeyC' && !e.repeat) {
         e.preventDefault();
@@ -262,64 +249,13 @@ export default function AirGame({
             if (b.status === 'playing') {
               const sample = controls.current.sample();
               if (sample.bomb) bombQueued = true;
-              const steering =
-                Math.abs(sample.x) + Math.abs(sample.y) > 0.01 ||
-                dragOrigin.current !== null;
-              if (steering) mouseAim.current = false;
-              if (sample.x || sample.y) selected.current = null;
-              if (!mouseAim.current) {
-                // Deflection, not drift: letting go brings the sight back to rest and the aircraft level.
-                const ease = 1 - Math.exp(-dt * 9),
-                  c = cursor.current;
-                const tx = Math.max(
-                    -0.92,
-                    Math.min(
-                      0.92,
-                      REST.x + sample.x * 0.62 + dragOffset.current.x,
-                    ),
-                  ),
-                  ty = Math.max(
-                    -0.5,
-                    Math.min(
-                      0.62,
-                      REST.y + sample.y * 0.42 + dragOffset.current.y,
-                    ),
-                  );
-                c.x += (tx - c.x) * ease;
-                c.y += (ty - c.y) * ease;
-              }
-              const flying = b.phase === 'approach' || b.phase === 'attack';
-              // Keep the chosen boat under the sight when the player lifts a thumb
-              // to press Bomb. Never carry a selection into the next pass.
-              const tracked =
-                selected.current && flying
-                  ? b.targets.find(
-                      (t) =>
-                        t.id === selected.current &&
-                        t.active &&
-                        t.health > 0 &&
-                        (b.aircraft.position.z - t.position.z) *
-                          (b.pass === 1 ? -1 : 1) >=
-                          AIM_NEAR,
-                    )
-                  : null;
-              if (!tracked) selected.current = null;
-              const point = tracked
-                ? tracked.position
-                : flying && scene.current
-                  ? scene.current.pick(cursor.current.x, cursor.current.y)
-                  : null;
-              const aim = point
-                ? { x: point.x, z: point.z, assist: touchRef.current ? 30 : 16 }
-                : null;
               accumulator += dt;
               while (accumulator >= 1 / 60) {
                 const events = stepAir(b, {
-                  x: 0,
-                  y: 0,
+                  x: sample.x + dragOffset.current.x,
+                  y: sample.y + dragOffset.current.y,
                   fire: sample.fire,
                   bomb: bombQueued,
-                  aim,
                 });
                 bombQueued = false;
                 for (const event of events) {
@@ -377,11 +313,7 @@ export default function AirGame({
             if (lock && lock !== lockedOn) audio.current?.lock();
             lockedOn = lock;
             for (const [element, point, on] of [
-              [
-                gunSight.current,
-                scene.current?.gun,
-                b.aircraft.locked !== null,
-              ],
+              [gunSight.current, scene.current?.gun, false],
               [bombSight.current, scene.current?.bomb, lock !== null],
             ] as const) {
               if (!element) continue;
@@ -393,6 +325,11 @@ export default function AirGame({
               if (p.visible) {
                 element.style.transform = `translate3d(${p.x}px, ${p.y}px, 0) translate(-50%, -50%)`;
               }
+              if (on)
+                element.classList.toggle(
+                  'label-left',
+                  p.x > window.innerWidth - 114,
+                );
               element.classList.toggle('locked', on);
               element.style.visibility = p.visible ? 'visible' : 'hidden';
             }
@@ -470,9 +407,6 @@ export default function AirGame({
     redrawRef.current();
   }, [steady]);
   useEffect(() => {
-    touchRef.current = touch;
-  }, [touch]);
-  useEffect(() => {
     scene.current?.setView(view);
     redrawRef.current();
   }, [view, loaded]);
@@ -490,49 +424,41 @@ export default function AirGame({
         drag.current.move(e.pointerId, e.clientX, e.clientY) &&
         dragOrigin.current
       ) {
-        if (
-          Math.hypot(
-            e.clientX - dragOrigin.current.x,
-            e.clientY - dragOrigin.current.y,
-          ) > 6
-        )
-          selected.current = null;
+        const dx = e.clientX - dragOrigin.current.x;
+        const dy = dragOrigin.current.y - e.clientY;
+        if (!dragOrigin.current.moved) {
+          if (Math.hypot(dx, dy) < 6) return;
+          dragOrigin.current.moved = true;
+          settleFlight(battle.current);
+        }
         const reach = Math.min(rect.width, rect.height) * 0.2;
-        dragOffset.current = {
-          x:
-            Math.max(
-              -1,
-              Math.min(1, (e.clientX - dragOrigin.current.x) / reach),
-            ) * 0.62,
-          y:
-            Math.max(
-              -1,
-              Math.min(1, (dragOrigin.current.y - e.clientY) / reach),
-            ) * 0.42,
-        };
+        dragOffset.current = { x: dx / reach, y: dy / reach };
       }
       return;
     }
-    selected.current = null;
-    mouseAim.current = true;
-    cursor.current = {
-      x: Math.max(
-        -1,
-        Math.min(1, ((e.clientX - rect.left) / rect.width) * 2 - 1),
-      ),
-      y: Math.max(
-        -1,
-        Math.min(1, 1 - ((e.clientY - rect.top) / rect.height) * 2),
-      ),
-    };
+    const prior = mouse.current;
+    if (prior)
+      steerRelative(
+        battle.current,
+        e.clientX - prior.x,
+        e.clientY - prior.y,
+        e.shiftKey,
+      );
+    mouse.current = { x: e.clientX, y: e.clientY };
   };
-  const endDrag = (id: number) => {
-    if (drag.current.end(id)) {
-      if (dragOffset.current.x || dragOffset.current.y)
-        selected.current ??= battle.current.aircraft.locked;
-      dragOrigin.current = null;
-      dragOffset.current = { x: 0, y: 0 };
+  const endDrag = (id: number, tap?: React.PointerEvent<HTMLDivElement>) => {
+    if (!drag.current.end(id)) return;
+    if (dragOrigin.current?.moved) settleFlight(battle.current);
+    else if (tap && scene.current) {
+      const rect = tap.currentTarget.getBoundingClientRect();
+      const point = scene.current.pick(
+        ((tap.clientX - rect.left) * 2) / rect.width - 1,
+        1 - ((tap.clientY - rect.top) * 2) / rect.height,
+      );
+      steerToLane(battle.current, point.x);
     }
+    dragOrigin.current = null;
+    dragOffset.current = { x: 0, y: 0 };
   };
   return (
     <main
@@ -550,6 +476,9 @@ export default function AirGame({
         className={`air-flight-surface ${playing ? 'flying' : ''}`}
         aria-hidden="true"
         onPointerMove={move}
+        onPointerLeave={() => {
+          mouse.current = null;
+        }}
         onContextMenu={(e) => e.preventDefault()}
         onPointerDown={(e) => {
           if (!playing) return;
@@ -562,14 +491,7 @@ export default function AirGame({
           if (e.button !== 0) return;
           if (e.pointerType === 'touch') {
             if (drag.current.begin(e.pointerId, e.clientX, e.clientY)) {
-              const rect = e.currentTarget.getBoundingClientRect();
-              selected.current =
-                scene.current?.pickTarget(
-                  battle.current,
-                  e.clientX - rect.left,
-                  e.clientY - rect.top,
-                ) ?? null;
-              dragOrigin.current = { x: e.clientX, y: e.clientY };
+              dragOrigin.current = { x: e.clientX, y: e.clientY, moved: false };
               e.currentTarget.setPointerCapture(e.pointerId);
             }
           } else {
@@ -579,7 +501,7 @@ export default function AirGame({
           }
         }}
         onPointerUp={(e) => {
-          endDrag(e.pointerId);
+          endDrag(e.pointerId, e);
           controls.current.fire(`pointer-${e.pointerId}`, false);
         }}
         onPointerCancel={(e) => {
@@ -714,27 +636,27 @@ export default function AirGame({
             </p>
             <dl>
               <div>
-                <dt>Aim</dt>
+                <dt>Fly</dt>
                 <dd>
                   {touch
-                    ? 'Tap a boat to track it, or steer with the pad or a swipe'
-                    : 'Point with the mouse — guns and bombs both go where you point · arrows / WASD also aim'}
+                    ? 'Steer with the pad or drag. Tap the water to change course.'
+                    : 'Move the mouse or use WASD / arrows to steer the plane'}
                 </dd>
               </div>
               <div>
                 <dt>Strafe</dt>
                 <dd>
                   {touch
-                    ? 'Hold Strafe to fire · release to stop'
-                    : 'Hold left mouse or F'}
+                    ? 'Hold Strafe to fire straight ahead through the crosshair'
+                    : 'Hold left mouse or F to fire straight ahead through the crosshair'}
                 </dd>
               </div>
               <div>
                 <dt>Bomb</dt>
                 <dd>
                   {touch
-                    ? 'Tap Bomb when the ring turns green and DROP appears'
-                    : 'Press Space or right-click when the green DROP cue appears'}
+                    ? 'Tap Bomb to release. The ring previews where it will land.'
+                    : 'Space or right-click to release. The ring previews the landing.'}
                 </dd>
               </div>
             </dl>
@@ -745,9 +667,8 @@ export default function AirGame({
               out
             </p>
             <p className="air-tip">
-              The aircraft flies the route and leans toward your sight. Point
-              away from a red flak disc to slide clear. Racks are reloaded for
-              every pass, so spend all four bombs.
+              Bombs fall with the plane’s momentum. Green DROP marks a chance to
+              hit. Red rings warn of flak. Four bombs per pass.
               {touch ? '' : ' Press C for the cockpit view.'}
             </p>
             <button className="air-primary" disabled={!loaded} onClick={start}>
@@ -774,7 +695,7 @@ export default function AirGame({
             {hud.commandDestroyed
               ? 'Command transport destroyed — survive the exit'
               : hud.phase === 'approach'
-                ? 'Approach · point at what you want to hit'
+                ? 'Approach · steer the plane to line up your pass'
                 : hud.phase === 'turn'
                   ? 'Racks reloaded · lining up the next pass'
                   : hud.phase === 'exit'
@@ -813,12 +734,12 @@ export default function AirGame({
             <>
               <TouchControls
                 key={hud.phase}
-                aimLabel="Aim"
-                aimAriaLabel="Flight and aiming pad"
+                aimLabel="Fly"
+                aimAriaLabel="Flight control pad"
                 onAim={(axis) => {
-                  const { x, y } = controls.current.pad;
-                  if ((x || y) && !axis.x && !axis.y)
-                    selected.current = battle.current.aircraft.locked;
+                  const pad = controls.current.pad;
+                  if (!!(axis.x || axis.y) !== !!(pad.x || pad.y))
+                    settleFlight(battle.current);
                   controls.current.pad = { x: axis.x, y: -axis.y };
                 }}
                 onFire={(held) => controls.current.fire('touch', held)}
