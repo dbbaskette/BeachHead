@@ -203,7 +203,8 @@ void test('corrupt storage falls back to defaults and is repaired by the next ch
 void test('changes from another tab and from the system preference arrive live', () => {
   const { host, store } = fakeHost();
   const seen: boolean[][] = [];
-  const record = () => seen.push(Object.values(store.get()));
+  const record = () =>
+    seen.push([store.get().muted, store.get().reducedMotion]);
   assert.equal(host.watchers, 0, 'nothing is observed before a stage mounts');
   const stopFirst = store.subscribe(record);
   const stopSecond = store.subscribe(() => {});
@@ -250,4 +251,13 @@ void test('the shared store is inert without a browser', () => {
   assert.equal(settings.get().muted, true);
   settings.set({ muted: false });
   assert.equal(settings.get(), settings.get());
+});
+
+void test('touch response survives sound changes and reloads, unknown profiles are ignored', () => {
+  const first = fakeHost();
+  first.store.set({ response: 'Fine' });
+  first.store.set({ muted: true });
+  const reload = fakeHost(first.host.data.get(SETTINGS_KEY));
+  assert.equal(reload.store.get().response, 'Fine');
+  assert.deepEqual(parseSettings('{"response":-1}'), {});
 });

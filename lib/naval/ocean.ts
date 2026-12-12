@@ -125,7 +125,7 @@ export function makeOcean(options: OceanOptions = {}) {
     : /* glsl */ `
         vec3 refl = reflect( -eyeDirection, surfaceNormal );
         float elev = clamp( refl.y, 0.0, 1.0 );
-        vec3 reflectionSample = mix( vec3( 0.46, 0.56, 0.58 ), vec3( 0.11, 0.25, 0.42 ), pow( elev, 0.55 ) )
+        vec3 reflectionSample = mix( vec3( 0.58, 0.53, 0.47 ), vec3( 0.042, 0.16, 0.26 ), pow( elev, 0.55 ) )
           + sunColor * pow( max( dot( normalize( refl ), sunDirection ), 0.0 ), 8.0 ) * 0.24;
         float reflectionWeight = reflectance * 0.65;
       `;
@@ -189,7 +189,7 @@ export function makeOcean(options: OceanOptions = {}) {
     void main() {
       #include <logdepthbuf_fragment>
       vec4 noise = getNoise( worldPosition.xz * size );
-      vec3 surfaceNormal = normalize( noise.xzy * vec3( 1.5, 1.0, 1.5 ) );
+      vec3 surfaceNormal = normalize( noise.xzy * vec3( 1.85, 1.0, 1.85 ) );
 
       vec3 diffuseLight = vec3( 0.0 );
       vec3 specularLight = vec3( 0.0 );
@@ -213,7 +213,7 @@ export function makeOcean(options: OceanOptions = {}) {
       for ( int i = 0; i < 4; i++ ) foam += wakeFoam( worldPosition.xz, uWakes[ i ], noise );
 
       float shoreFoam = 0.0;
-      vec3 baseOcean = albedo * vec3( 0.74, 0.92, 1.03 );
+      vec3 baseOcean = albedo * vec3( 0.59, 0.89, 1.09 );
       if ( uHasShoreline > 0.5 ) {
         float shore = uShorelineZ + sin( worldPosition.x * 0.015 ) * 6.0;
         float offshore = shore - worldPosition.z;
@@ -225,7 +225,18 @@ export function makeOcean(options: OceanOptions = {}) {
         shoreFoam = clamp( ( breaker * 0.65 + wash ) * ( 0.65 + 0.35 * noise.y ) * edgeMask, 0.0, 0.75 );
       }
 
-      float crest = smoothstep( 0.55, 0.84, noise.y ) * 0.11;
+      // Broad moving swells break up reflections. Keep the wind streaks
+      // attached to the water, fading them out before they alias.
+      vec2 p = worldPosition.xz;
+      float swell = sin(dot(p,vec2(.07,.16))+time*.93) + .56*sin(dot(p,vec2(-.14,.23))+time*1.3);
+      float slope = swell + noise.y * 1.4 + noise.x * .55;
+      float crest = smoothstep(1.28,1.85,slope)*smoothstep(.04,.45,noise.y)
+        * .44 * (1.-smoothstep(150.,850.,distance));
+      baseOcean *= 1. + .09 * swell;
+      // Warm diffuse light reflected from the break in the clouds.
+      vec3 reflected = reflect(-eyeDirection, surfaceNormal);
+      float sheen = max(0., dot(reflected,normalize(vec3(-.39,.17,-1.))));
+      baseOcean += vec3(.91,.53,.27)*(.22*pow(sheen,21.)+.61*pow(sheen,165.));
       vec3 foamTint = vec3( 0.76, 0.88, 0.87 ) * ( 0.58 + 0.42 * max( dot( surfaceNormal, sunDirection ), 0.0 ) );
       vec3 outgoingLight = mix( baseOcean, foamTint, clamp( foam + crest + shoreFoam, 0.0, 0.85 ) );
 

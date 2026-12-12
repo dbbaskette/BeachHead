@@ -1,4 +1,6 @@
 'use client';
+import { TouchHold } from '@/lib/touch-input';
+import { useCampaignWin } from './campaign-save';
 import { TouchControls, useTouchLayout } from './touch-controls';
 import {
   BEACH_PHONE_QUERY,
@@ -34,7 +36,8 @@ import {
 import type { PillboxScene } from '@/lib/pillbox/scene';
 import { PillboxAudio } from '@/lib/pillbox/audio';
 import { registerPillboxTools } from '@/lib/pillbox/webmcp';
-import { settings, useSettings } from '@/lib/settings';
+import { TouchResponsePicker } from './touch-response';
+import { settings, useSettings, touchGain } from '@/lib/settings';
 import { shallowEqual } from '@/lib/hud-utils';
 import { PointerAim } from '@/lib/pillbox/pointer-aim';
 import {
@@ -177,9 +180,11 @@ const far = (x: number, z: number) => Math.min(1, Math.hypot(x, z) / 150);
 
 export default function PillboxGame({
   onReturn,
+  onContinue,
   campaign = false,
 }: {
   onReturn: () => void;
+  onContinue?: () => void;
   campaign?: boolean;
 }) {
   const host = useRef<HTMLDivElement>(null);
@@ -192,7 +197,7 @@ export default function PillboxGame({
   const touch = useTouchLayout();
   const phone = useTouchLayout(BEACH_PHONE_QUERY);
   const [zoom, setZoom] = useState(false);
-  const touchFiring = useRef(false);
+  const touchFiring = useRef(new TouchHold());
   const touchDrag = useRef(new TouchDrag());
   const keys = useRef(new Set<string>());
   const reduced = useRef(false);
@@ -234,7 +239,7 @@ export default function PillboxGame({
   };
   const release = () => {
     held.current = false;
-    touchFiring.current = false;
+    touchFiring.current.clear();
     touchDrag.current.clear();
     keys.current.clear();
     pointerAim.current.clear();
@@ -674,8 +679,8 @@ export default function PillboxGame({
               for (const event of stepPillbox(
                 b,
                 1 / 60,
-                held.current ||
-                  touchFiring.current ||
+                touchFiring.current.sample() ||
+                  held.current ||
                   keys.current.has('Space'),
               ))
                 handle(event, b, now);
@@ -774,7 +779,7 @@ export default function PillboxGame({
       battle.current.aimZ,
       true,
     );
-    const sensitivity = phone && zoom ? 0.4 : 0.8;
+    const sensitivity = (phone && zoom ? 0.4 : 0.8) * touchGain();
     pointerAim.current.moveRelative(
       delta.x * sensitivity,
       delta.y * sensitivity,
@@ -792,9 +797,12 @@ export default function PillboxGame({
       swipeAim(delta);
     } else pointerAim.current.move(e.clientX, e.clientY);
   };
+  useCampaignWin('beach', campaign, hud.status);
   const playing = hud.status === 'playing',
     ready = hud.status === 'ready',
     paused = hud.status === 'paused';
+  const next =
+    !error && campaign && hud.status === 'won' ? onContinue : undefined;
   const finished = hud.status === 'won' || hud.status === 'lost';
   return (
     <main
@@ -1168,7 +1176,7 @@ export default function PillboxGame({
                   ? 'ALL STATIONS HOLDING'
                   : hud.status === 'won'
                     ? campaign
-                      ? 'CAMPAIGN COMPLETE'
+                      ? 'STAGE 4 COMPLETE'
                       : 'MISSION COMPLETE'
                     : 'POSITION OVERRUN'}
             </p>
@@ -1187,7 +1195,7 @@ export default function PillboxGame({
                   ? 'The assault is paused. Resume when you are ready.'
                   : hud.status === 'won'
                     ? campaign
-                      ? 'From the naval approach to the air attack and the final beach defense, the battle is over. The pillbox has held.'
+                      ? 'The pillbox held. Switch sides and enter the bunker with the Allied forces.'
                       : 'The landing assault is defeated. Your pillbox holds the defense line.'
                     : 'Watch the closest soldiers, catch them between cover, and manage your barrel heat.')}
             </p>
@@ -1210,18 +1218,29 @@ export default function PillboxGame({
                 </span>
               </div>
             )}
+            {touch && hud.status === 'paused' && (
+              <div>
+                <TouchResponsePicker />
+              </div>
+            )}
             <button
               className="pillbox-primary"
               onClick={
-                error ? () => window.location.reload() : paused ? pause : start
+                error
+                  ? () => window.location.reload()
+                  : paused
+                    ? pause
+                    : (next ?? start)
               }
             >
-              {paused ? <Play size={18} /> : <RotateCcw size={18} />}
+              {paused || next ? <Play size={18} /> : <RotateCcw size={18} />}
               {error
                 ? 'Reload game'
                 : paused
                   ? 'Resume defense'
-                  : 'Retry Stage 4'}
+                  : next
+                    ? 'Stage 5 — Beneath the guns'
+                    : 'Retry Stage 4'}
             </button>
             <button className="pillbox-back" onClick={onReturn}>
               Return to main menu
@@ -1273,7 +1292,7 @@ export default function PillboxGame({
           onAim={() => {}}
           onAimDrag={swipeAim}
           onFire={(value) => {
-            touchFiring.current = value;
+            touchFiring.current.set(value);
           }}
           fireLabel={hud.overheated ? 'Cooling' : 'Fire'}
           fireDetail={hud.overheated ? 'Let barrel cool' : 'Hold for bursts'}

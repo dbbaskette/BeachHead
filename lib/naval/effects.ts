@@ -1,3 +1,4 @@
+import { BlastClouds } from '../blast-clouds';
 import * as THREE from 'three';
 import { BillboardPool } from '../vfx';
 
@@ -34,10 +35,12 @@ export class NavalEffects {
   private firePool: BillboardPool;
   private color = new THREE.Color();
   private serial = 0;
+  private blasts: BlastClouds;
   private visualTime = 0;
   private disposed = false;
 
   constructor(scene: THREE.Scene) {
+    this.blasts = new BlastClouds(scene);
     this.smokePool = new BillboardPool(scene, MAX_SMOKE, {
       blending: 'normal',
       kind: 'smoke',
@@ -151,16 +154,17 @@ export class NavalEffects {
   }
 
   explosion(p: THREE.Vector3, large = false) {
+    this.blasts.emit(p.x, p.y, p.z, large ? 39 : 20);
     this.add(
       'flash',
       p,
       new THREE.Vector3(),
-      large ? 25 : 12,
-      0.2,
+      large ? 22 : 10,
+      0.12,
       '#ffe9ab',
       80,
     );
-    for (let i = 0; i < (large ? 22 : 10); i++) {
+    for (let i = 0; i < (large ? 15 : 8); i++) {
       const a = Math.random() * Math.PI * 2;
       const r = Math.random() * (large ? 18 : 8);
       const q = p
@@ -172,19 +176,6 @@ export class NavalEffects {
             Math.sin(a) * r,
           ),
         );
-      this.add(
-        'flame',
-        q,
-        new THREE.Vector3(
-          Math.cos(a) * 5,
-          5 + Math.random() * 9,
-          Math.sin(a) * 5,
-        ),
-        large ? 16 : 9,
-        0.5 + Math.random() * 0.8,
-        '#ff7b24',
-        8,
-      );
       this.add(
         'smoke',
         q,
@@ -285,6 +276,7 @@ export class NavalEffects {
     const activeDt = Math.max(0, dt);
     this.visualTime += activeDt;
     this.stepPool(this.smokeParticles, this.smokePool, activeDt, true);
+    this.blasts.update(activeDt);
     this.stepPool(this.fireParticles, this.firePool, activeDt, false);
   }
 
@@ -296,6 +288,7 @@ export class NavalEffects {
     this.smokeParticles.length = 0;
     this.fireParticles.length = 0;
     this.smokePool.clear();
+    this.blasts.clear();
     this.firePool.clear();
   }
 
@@ -304,6 +297,7 @@ export class NavalEffects {
     this.disposed = true;
     this.reset();
     this.smokePool.dispose();
+    this.blasts.dispose();
     this.firePool.dispose();
   }
 }

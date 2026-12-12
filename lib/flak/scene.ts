@@ -1,3 +1,4 @@
+import { BlastClouds } from '../blast-clouds';
 import * as T from 'three';
 import { sandbagGeometry, burlapMaps } from '../sandbag';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -95,6 +96,7 @@ const CANOPIES = 18;
 export class FlakScene {
   private renderer: T.WebGLRenderer;
   private scene = new T.Scene();
+  private blasts = new BlastClouds(this.scene);
   private camera = new T.PerspectiveCamera(59, 1, 0.25, 12000);
   private art = new FlakArt();
   private weapon = gun(this.art);
@@ -594,6 +596,7 @@ export class FlakScene {
     this.canopies.count = 0;
     this.canopyCursor = 0;
     this.smoke.clear();
+    this.blasts.clear();
     this.flashes.clear();
     this.tracers.clear();
     this.sight.cues.fill(0);
@@ -749,16 +752,8 @@ export class FlakScene {
     return base + d * perMetre;
   }
   private explosion(at: Vec, scale: number, smoke: number) {
-    this.fire(at, 13 * scale, 0.55, 1.5);
-    for (let i = 0; i < 4; i++) {
-      const f = this.fire(at, (7 + i * 2) * scale, 0.5 + i * 0.12);
-      f.x += this.jitter() * 5 * scale;
-      f.y += this.jitter() * 4 * scale;
-      f.z += this.jitter() * 5 * scale;
-      f.vx = this.jitter() * 6;
-      f.vy = 4 + this.jitter() * 4;
-      f.vz = this.jitter() * 6;
-    }
+    this.blasts.emit(at.x, at.y, at.z, 15 * scale);
+    this.fire(at, 10 * scale, 0.11, 1.25);
     for (let i = 0; i < smoke; i++) {
       const p = this.smokePuff(
         at,
@@ -1388,6 +1383,7 @@ export class FlakScene {
       }
     }
     this.smoke.commit(smokeCount, s.time);
+    this.blasts.update(dt);
     this.flashes.commit(flashCount, s.time);
     this.clouds.material.uniforms.uTime.value = s.time;
     this.sky.material.uniforms.time.value = s.time;
@@ -1405,6 +1401,7 @@ export class FlakScene {
     this.renderer.domElement.remove();
     this.post?.dispose();
     this.smoke.dispose();
+    this.blasts.dispose();
     this.flashes.dispose();
     this.clouds.dispose();
     this.tracers.dispose();

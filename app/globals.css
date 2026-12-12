@@ -1717,134 +1717,6 @@ kbd {
   overflow: auto;
 }
 
-/* Mission selection: campaign spans the three stage cards. */
-.briefing.main-menu {
-  inset: 100px 6% 55px;
-  width: auto;
-  max-width: 1180px;
-  margin: auto;
-  display: grid;
-  grid-template-columns: 0.7fr 1.3fr;
-  align-items: center;
-  gap: clamp(28px, 5vw, 80px);
-  overflow: auto;
-}
-.main-menu .briefing-copy {
-  max-width: 340px;
-}
-.main-menu .legacy-note {
-  margin-top: 22px;
-}
-.mission-tiles {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px;
-}
-.mission-tile {
-  position: relative;
-  isolation: isolate;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 9px;
-  min-width: 0;
-  padding: 26px;
-  text-align: left;
-  border: 1px solid #a5bec05c;
-  border-radius: 4px;
-  color: #f0eee2;
-  background: #142b35ed;
-  cursor: pointer;
-  transition:
-    background-color 0.15s,
-    border-color 0.15s;
-  overflow: hidden;
-}
-.mission-tile:hover {
-  background: #234453f5;
-  border-color: #e9bd79;
-}
-.mission-tile:focus-visible {
-  outline: 3px solid #fff1d5;
-  outline-offset: 4px;
-}
-.mission-tile:disabled {
-  opacity: 0.6;
-  cursor: wait;
-}
-.mission-tile strong {
-  font-size: clamp(20px, 2vw, 27px);
-  font-weight: 650;
-  line-height: 1.15;
-}
-.mission-tile > span:not(.mission-tile-action) {
-  font-size: 13px;
-  line-height: 1.5;
-  color: #c6d4d4;
-}
-.mission-tile .mission-stage {
-  color: #e9bd79 !important;
-  font-size: 12px;
-}
-.mission-tile-action {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  width: 100%;
-  font-size: 13px;
-  font-weight: 600;
-  padding-top: 22px;
-  margin-top: auto;
-  color: #f2d5a6;
-}
-.mission-tile-art {
-  position: absolute;
-  z-index: -1;
-  right: -14px;
-  top: 16px;
-  width: 116px;
-  height: 116px;
-  stroke-width: 0.8;
-  opacity: 0.12;
-}
-.campaign-tile {
-  grid-column: 1/-1;
-  min-height: 136px;
-  flex-direction: row;
-  justify-content: space-between;
-  align-items: center;
-  background: #e9bd79;
-  color: #172e38;
-  border-color: #f2d5a6;
-}
-.campaign-tile:hover {
-  background: #f4d095;
-}
-.mission-tile-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
-}
-.campaign-tile strong {
-  font-size: clamp(26px, 2.8vw, 36px);
-}
-.campaign-tile .mission-tile-copy {
-  color: #243c43 !important;
-}
-.naval-tile,
-.beach-tile,
-.air-tile,
-.bunker-tile {
-  min-height: 170px;
-}
-.beach-tile {
-  background: #283729ed;
-  border-color: #b1b79369;
-}
-.beach-tile:hover {
-  background: #3c4c35f5;
-}
 .briefing-state .preview-instruments,
 .briefing-state .controls-strip,
 .briefing-state .compass {
@@ -1855,100 +1727,6 @@ kbd {
 }
 .pillbox-crosshair {
   visibility: hidden;
-}
-@media (max-width: 800px) {
-  .briefing.main-menu {
-    inset: 90px 6% 22px;
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;
-    gap: 26px;
-    max-width: 560px;
-  }
-  .main-menu h1 {
-    font-size: 72px;
-    margin: 18px 0 12px;
-  }
-  .main-menu h1 br {
-    display: none;
-  }
-  .main-menu .title-rule,
-  .main-menu .legacy-note {
-    display: none;
-  }
-  .main-menu h2 {
-    margin: 0 0 10px;
-  }
-  .main-menu .briefing-copy {
-    max-width: 440px;
-    font-size: 14px;
-  }
-  .mission-tile {
-    padding: 20px;
-  }
-  .campaign-tile {
-    min-height: 110px;
-  }
-  .naval-tile,
-  .beach-tile,
-  .air-tile,
-  .bunker-tile {
-    min-height: 160px;
-  }
-}
-@media (max-width: 420px) {
-  .mission-tiles {
-    gap: 10px;
-  }
-  .mission-tile {
-    padding: 16px 12px;
-  }
-  .mission-tile strong {
-    font-size: 20px;
-  }
-  .campaign-tile strong {
-    font-size: 27px;
-  }
-  .main-menu h1 {
-    font-size: 60px;
-  }
-}
-@media (max-height: 550px) and (min-width: 801px) {
-  .briefing.main-menu {
-    inset: 82px 5% 18px;
-    gap: 35px;
-  }
-  .main-menu h1 {
-    font-size: 70px;
-  }
-  .main-menu h2 {
-    display: block;
-    margin-left: 0;
-  }
-  .mission-tile {
-    padding: 17px;
-  }
-  .campaign-tile {
-    min-height: 100px;
-  }
-  .naval-tile,
-  .beach-tile,
-  .air-tile,
-  .bunker-tile {
-    min-height: 140px;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .mission-tile {
-    transition: none;
-  }
-}
-
-.air-tile {
-  background: linear-gradient(145deg, #446778d9, #172e3ae8);
-}
-.air-tile .mission-tile-action {
-  color: #bbcac9;
 }
 .air-game {
   position: relative;
@@ -2550,11 +2328,6 @@ kbd {
     display: none;
   }
 }
-@media (max-width: 800px) {
-  .mission-tiles {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
 
 /* Mobile stations: keep the sightline clear and every action within thumb reach. */
 .naval-game,
@@ -2798,62 +2571,6 @@ kbd {
 .touch-layout .pillbox-back {
   min-height: 44px;
 }
-.touch-layout .briefing.main-menu {
-  inset: calc(var(--station-top) + 18px)
-    max(20px, env(safe-area-inset-right, 0px))
-    calc(18px + var(--station-bottom)) max(20px, env(safe-area-inset-left, 0px));
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 16px;
-  max-width: 640px;
-  overscroll-behavior: contain;
-  padding: 4px;
-}
-.touch-layout .main-menu-intro {
-  flex-shrink: 0;
-}
-.touch-layout .main-menu h1 {
-  font-size: clamp(44px, 12vw, 68px);
-  margin: 14px 0;
-}
-.touch-layout .main-menu h1 br,
-.touch-layout .main-menu h2,
-.touch-layout .main-menu .title-rule,
-.touch-layout .main-menu .legacy-note {
-  display: none;
-}
-.touch-layout .main-menu .briefing-copy {
-  font-size: 13px;
-  max-width: 460px;
-}
-.touch-menu-hint {
-  margin: 0;
-  color: #d9c49e;
-  font-size: 11px;
-  line-height: 1.5;
-}
-.touch-layout .mission-tiles {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-  flex-shrink: 0;
-}
-.touch-layout .mission-tile {
-  padding: 16px;
-  min-height: 150px;
-}
-.touch-layout .campaign-tile {
-  min-height: 94px;
-}
-.touch-layout .mission-tile strong {
-  font-size: 20px;
-}
-.touch-layout .campaign-tile strong {
-  font-size: 27px;
-}
-.touch-layout .mission-tile-action {
-  padding-top: 12px;
-}
 .touch-layout .pillbox-briefing {
   top: calc(var(--station-top) + 18px);
   left: max(20px, env(safe-area-inset-left, 0px));
@@ -2883,49 +2600,6 @@ kbd {
   min-height: 48px;
 }
 @media (max-height: 500px) {
-  .touch-layout .briefing.main-menu {
-    display: grid;
-    grid-template-columns: minmax(170px, 0.7fr) minmax(0, 1.3fr);
-    gap: 12px 24px;
-    max-width: 1100px;
-    align-content: start;
-  }
-  .touch-layout .main-menu-intro {
-    grid-column: 1;
-    grid-row: 1;
-  }
-  .touch-layout .touch-menu-hint {
-    grid-column: 1;
-    grid-row: 2;
-  }
-  .touch-layout .mission-tiles {
-    grid-column: 2;
-    grid-row: 1 / 3;
-  }
-  .touch-layout .main-menu h1 {
-    font-size: 46px;
-  }
-  .touch-layout .mission-tile {
-    padding: 12px;
-    min-height: 100px;
-    gap: 5px;
-  }
-  .touch-layout .campaign-tile {
-    min-height: 72px;
-  }
-  .touch-layout .mission-tile-action {
-    padding-top: 5px;
-  }
-  .touch-layout
-    .mission-tile
-    > span:not(.mission-stage):not(.mission-tile-action):not(
-      .mission-tile-copy
-    ) {
-    display: none;
-  }
-  .touch-layout .campaign-tile strong {
-    font-size: 25px;
-  }
   .touch-layout {
     --station-top: calc(46px + env(safe-area-inset-top, 0px));
   }
@@ -2982,12 +2656,6 @@ kbd {
   }
   .touch-readouts b {
     font-size: 12px;
-  }
-  .touch-layout .mission-tile {
-    padding: 12px;
-  }
-  .touch-layout .mission-tile strong {
-    font-size: 18px;
   }
 }
 .touch-layout .view-results-control {
@@ -3181,15 +2849,6 @@ kbd {
   }
 }
 
-/* Upcoming mission: a clearly labeled concept, separate from playable stages. */
-.bunker-tile {
-  background-size: cover;
-  background-position: center;
-  border-color: #b59b6f80;
-}
-.bunker-tile:hover {
-  border-color: #f2d5a6;
-}
 .bunker-preview {
   margin: auto;
   padding: 0;
@@ -4093,12 +3752,6 @@ kbd {
   font-size: 8px;
   letter-spacing: 1px;
 }
-.flak-tile {
-  background: linear-gradient(135deg, #354a4e, #22302a) !important;
-}
-.flak-tile .mission-tile-art {
-  transform: rotate(-28deg);
-}
 @media (max-height: 500px) {
   .flak-panel {
     padding: 20px 26px;
@@ -4178,41 +3831,6 @@ kbd {
   background: #d0a254bc !important;
   box-shadow: 0 0 24px #d1a55855;
 }
-.mission-tiles .bunker-tile {
-  grid-column: 1/-1;
-  min-height: 116px;
-}
-@media (min-width: 901px) and (max-height: 800px) {
-  .mission-tiles {
-    gap: 10px;
-  }
-  .mission-tiles .mission-tile {
-    padding: 20px;
-    min-height: 140px;
-  }
-  .mission-tiles .campaign-tile {
-    min-height: 102px;
-  }
-  .mission-tiles .bunker-tile {
-    min-height: 112px;
-  }
-  .mission-tiles .mission-tile strong {
-    font-size: 24px;
-  }
-}
-@media (min-width: 901px) and (max-height: 800px) {
-  .mission-tiles .mission-tile {
-    gap: 6px;
-    padding: 16px;
-  }
-  .mission-tiles .mission-tile-action {
-    padding-top: 7px;
-  }
-  .mission-tiles .bunker-tile {
-    min-height: 110px;
-  }
-}
-
 /* Discrete actions stay clear of both mobile sticks and the separate fire pad. */
 .bunker-actions {
   position: absolute;
@@ -4431,4 +4049,33 @@ progress.bunker-plant-progress::-moz-progress-bar {
 }
 .bunker-map ol {
   list-style: decimal;
+}
+
+.touch-response {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffdb9f;
+  gap: 7px;
+  min-height: 44px;
+  font: 600 13px Arial,sans-serif;
+  text-transform: none;
+  letter-spacing: normal;
+}
+.touch-response select {
+  min-height: 44px;
+  border: 0;
+  font: inherit;
+  cursor: pointer;
+  background: transparent;
+  color: #fff7e5;
+}
+.touch-response option {background:#162830}
+.touch-response select:focus-visible {outline:2px solid #efbc72}
+@media(max-width:460px){
+  .topbar .touch-response span {display:none}
+  .naval-game.briefing-state .brand > span {font-size:15px}
+}
+@media(max-width:365px){
+  .naval-game.briefing-state .brand > span {display:none}
 }

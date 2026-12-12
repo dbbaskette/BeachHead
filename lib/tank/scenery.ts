@@ -445,6 +445,9 @@ type Column = {
 export class SmokeColumns {
   private pool: BillboardPool;
   private columns: Column[] = [
+    // Keep smoke on the village skyline even on the smaller mobile budget.
+    { x: -74, z: -114, height: 65, width: 21, drift: 35, tone: 0.045 },
+    { x: 48, z: -165, height: 77, width: 24, drift: 43, tone: 0.07 },
     { x: -150, z: 150, height: 110, width: 30, drift: 46, tone: 0.2 },
     { x: 90, z: 210, height: 130, width: 36, drift: 52, tone: 0.16 },
     { x: 200, z: -120, height: 95, width: 26, drift: 40, tone: 0.24 },
@@ -455,7 +458,7 @@ export class SmokeColumns {
   private puffs: number;
   constructor(scene: T.Scene, touch: boolean) {
     this.puffs = touch ? 6 : 9;
-    if (touch) this.columns.length = 4;
+    if (touch) this.columns.length = 6;
     this.pool = new BillboardPool(scene, this.columns.length * this.puffs, {
       blending: 'normal',
       kind: 'smoke',
@@ -470,7 +473,7 @@ export class SmokeColumns {
       for (let k = 0; k < this.puffs; k++) {
         const phase = (time * 0.018 + k / this.puffs + c * 0.37) % 1;
         const size = col.width * (0.55 + phase * 1.7);
-        const tone = col.tone + phase * 0.22;
+        const tone = col.tone + phase * 0.12;
         this.pool.set(
           n++,
           col.x + phase * phase * col.drift + Math.sin(k * 2.1 + c) * 4,

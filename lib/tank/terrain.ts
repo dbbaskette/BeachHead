@@ -232,7 +232,13 @@ export function buildTerrain(
       float footprint=max(under.x-1.54,under.y-2.42);
       float contact=1.0-smoothstep(-.32,1.05,footprint);
       float shade=texture2D(shadeMap,(p+vec2(128.,424.))/vec2(256.,512.)).r;
-      diffuseColor.rgb*=base*(.94+fine*.12)*shade*(1.0-.79*contact);
+      // Broken light on the fields and a directional shadow behind the hull.
+      // Reuse the terrain noise and the live hull transform on mobile.
+      float sunPatch=smoothstep(.23,.76,tnoise(p*.022+grain*.024));
+      vec2 offset=mat2(hull.z,-hull.w,hull.w,hull.z)*(p-hull.xy-vec2(.95,-.85));
+      float hullShade=1.-smoothstep(-.28,.46,max(abs(offset.x)-1.53,abs(offset.y)-2.6));
+      vec3 daylight=mix(vec3(.53,.61,.71),vec3(1.08,1.02,.96),sunPatch);
+      diffuseColor.rgb*=base*(.94+fine*.12)*shade*daylight*(1.0-max(.79*contact,.53*hullShade));
     `,
     );
     shader.fragmentShader = shader.fragmentShader.replace(
@@ -259,7 +265,7 @@ export function buildTerrain(
     `,
     );
   };
-  ground.customProgramCacheKey = () => 'breakout-terrain-v4';
+  ground.customProgramCacheKey = () => 'breakout-terrain-v5';
   for (const [zMin, zMax, zSegs] of GROUND_BANDS) {
     const geometry = a.geo(
       new T.PlaneGeometry(1200, zMax - zMin, touch ? 120 : 200, zSegs),

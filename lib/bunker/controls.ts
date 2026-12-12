@@ -13,6 +13,7 @@ type Contact = {
 };
 /** Each finger owns one action. Releases must be routed here regardless of DOM target. */
 export class BunkerControls {
+  constructor(private readonly dragFire = true) {}
   private contacts = new Map<number, Contact>();
   axis: TouchAxis = { x: 0, y: 0 };
   stick: TouchAxis = { x: 0, y: 0 };
@@ -30,16 +31,17 @@ export class BunkerControls {
     this.contacts.set(id, { role, id, x, y, originX: x, originY: y, kind });
     return true;
   }
-  move(id: number, x: number, y: number): TouchAxis | null {
+  move(id: number, x: number, y: number, gain = 1): TouchAxis | null {
     const p = this.contacts.get(id);
-    if (!p) return null;
-    const delta = { x: x - p.x, y: y - p.y };
+    if (!p || (!this.dragFire && p.role === 'fire')) return null;
+    const response = p.kind === 'touch' ? gain : 1;
+    const delta = { x: (x - p.x) * response, y: (y - p.y) * response };
     p.x = x;
     p.y = y;
     if (p.role !== 'move' && p.role !== 'turn') return delta;
     const dx = x - p.originX,
       dy = y - p.originY;
-    const axis = thumbAxis(dx, dy);
+    const axis = thumbAxis(dx, dy, 42, p.role === 'turn' ? response : 1);
     const scale = Math.min(1, 25 / Math.max(1, Math.hypot(dx, dy)));
     const stick = { x: dx * scale, y: dy * scale };
     if (p.role === 'move') {

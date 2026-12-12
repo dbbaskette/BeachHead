@@ -314,8 +314,8 @@ export class AirScene {
       b.phase === 'turn' ? f.heading : route + yaw * (portrait ? 0.57 : 0.23);
     const fx = Math.sin(heading),
       fz = -Math.cos(heading);
-    const back = portrait ? 62 : 50,
-      up = portrait ? 27 : 21;
+    const back = portrait ? 56 : 43,
+      up = portrait ? 25 : 20;
     const viewX = f.position.x;
     if (!this.anchored || dt === 0) {
       this.anchor.set(viewX, f.position.y, f.position.z);

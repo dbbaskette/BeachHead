@@ -14,7 +14,7 @@
 
 A 3D browser game inspired by **Beach-Head** and **Beach-Head II**. Lead the Allied fleet through a naval blockade, switch to a German fighter-bomber attacking the landing, then hold the German pillbox as troops reach shore. Textured battlefields, physically consistent weapon origins, smoke, persistent wrecks and spatial weapon effects bring the classic idea into a modern browser.
 
-**Six stages are playable, including the Stage 5 radio-demolition mission and Stage 6 tank breakout.** Choose **Play campaign** for the complete sea–flak–air–beach operation, or jump straight into any stage from the main menu. No installation or account is required to play. WebGL 2 and hardware acceleration are required.
+**Six stages are playable, including the Stage 5 radio-demolition mission and Stage 6 tank breakout.** Choose **Play campaign** for the full six-stage operation, or jump straight into any stage from the main menu. No installation or account is required to play. WebGL 2 and hardware acceleration are required.
 
 ## The campaign
 
@@ -41,7 +41,7 @@ A 3D browser game inspired by **Beach-Head** and **Beach-Head II**. Lead the All
   </tr>
 </table>
 
-The campaign tells one fictional landing from opposing viewpoints: Allied naval approach, German antiaircraft defense, German air attack, then German beach defense. Air victory continues to the pillbox; beach victory completes the campaign. Each stage keeps its own starting forces and ammunition.
+The campaign tells one fictional landing from opposing viewpoints: Allied naval approach, German antiaircraft defense, German air attack, then German beach defense. After beach defense, switch back to the Allies for the bunker and tank missions. Completing Breakout finishes the campaign. Each stage keeps its own starting forces and ammunition.
 
 Actual gameplay captures. All stages keep floating enemy labels, health bars and hit reports out of the battlefield. Read damage from impacts, smoke and wreckage; weapon instruments stay at the edges.
 
@@ -55,7 +55,10 @@ Man a German four-barrel coastal antiaircraft battery through three raids. Each 
 - **Mobile:** hold and move the left aim pad, hold Fire with the other thumb, or swipe the sky. The optic button narrows the view for precision. Quick taps also fire.
 - Detailed period aircraft, framed glazing, radial engines, propellers, tapered wings, Allied markings, swaying parachutes, impact smoke, falling wrecks, flak clouds, textured gun metal, concrete and sandbags.
 
-The campaign now runs **Naval battle → Hold the skies → Air assault → Hold the beach**. The bunker is a separate **Stage 5 mission**. [Design, visual references and verification](docs/hold-the-skies.md).
+The campaign runs **Naval battle → Hold the skies → Air assault → Hold the beach → Beneath the guns → Breakout**. A win saves the furthest completed campaign stage on this device. Resume starts the next mission from its briefing. Replaying earlier stages or selecting a single mission keeps the checkpoint. When browser storage is blocked, progress lasts for the current visit.
+
+Choose **Fine**, **Normal** or **Quick** on the touch menu or pause screen to adjust swipes and stick response across the six stages. Full stick travel and walking or driving speed stay the same.
+ [Design, visual references and verification](docs/hold-the-skies.md).
 
 ## Stage 5: Beneath the guns — Radio silence
 
@@ -65,7 +68,7 @@ Infiltrate a twelve-area underground bunker with a barracks, infirmary, stores, 
 
 Press **C** to equip charges, **E** to plant a nearby charge or open a door, **G** to throw a grenade, and **M** for the floor plan. Stay still for the short planting animation. Touch controls have separate charge and contextual placement buttons. Medical supplies and ammunition are available in the infirmary and records vault.
 
-Escaping triggers a fourteen-second exterior cinematic across the Normandy landing beach: wrecked tanks, damaged landing craft and fallen troops below the collapsing cliff gun emplacement. The finale combines generated photographic plates with animated smoke and debris, supports pause/skip and reduced motion, and ends on mission completion. Select **Stage 5 · Radio silence** from the main menu; the four-stage campaign remains separate.
+Escaping triggers a fourteen-second exterior cinematic across the Normandy landing beach: wrecked tanks, damaged landing craft and fallen troops below the collapsing cliff gun emplacement. The finale combines generated photographic plates with animated smoke and debris, supports pause/skip and reduced motion, and ends on mission completion. Play Stage 5 directly or continue from the beach.
 
 ![Normandy landing beach beneath the coastal battery during the demolition finale.](public/cinematics/bunker-beach-blast.jpg)
 
@@ -83,7 +86,7 @@ Command a Sherman through a compact Normandy village after the cliff guns fall. 
 
 **Desktop:** WASD drives/steers independently of the turret. Mouse or arrows aim; click / Space fires; Q switches cannon/MG; R repairs damaged components while stationary; Z or right-click zooms, C centers the turret, M shows the route map, and Esc pauses. The repair button also starts a cancellable repair. **Mobile:** left pad drives, right pad or a battlefield swipe aims, and the separate Fire button shoots. Dragging on Fire also aims, so one thumb can aim/fire while the other drives. Switch and Repair buttons stay beside the pads.
 
-Frontal armor reduces damage; a rocket into the flank or rear can break a track, which leaves the tank limping at reduced speed, and enemy tank hits can slow the turret. Repairs take 3.5 seconds and movement or firing interrupts them. The mission ends with a scored debrief and a medal. Buildings become rubble, tracks and road wheels animate, and recoil, dust, muzzle flashes and wreck smoke respond to combat. No enemy health labels appear in the field of view. Choose Stage 6 directly or continue from a Stage 5 victory; the original four-stage campaign stays separate.
+Frontal armor reduces damage; a rocket into the flank or rear can break a track, which leaves the tank limping at reduced speed, and enemy tank hits can slow the turret. Repairs take 3.5 seconds and movement or firing interrupts them. The mission ends with a scored debrief and a medal. Buildings become rubble, tracks and road wheels animate, and recoil, dust, muzzle flashes and wreck smoke respond to combat. No enemy health labels appear in the field of view. Choose Stage 6 directly or continue from a Stage 5 victory.
 
 [Implementation and verification notes](docs/stage-6-breakout.md).
 
@@ -186,7 +189,7 @@ Optional WebMCP controls support game status and actions in compatible browsers.
 
 ## Credits and provenance
 
-Inspired by the original **Beach-Head** games. This is an evolving four-stage arcade game, not a reproduction of every original mission or a full flight simulator.
+Inspired by the original **Beach-Head** games. This is an original six-stage arcade game.
 
 - [Naval visuals and textures](docs/visual-assets.md) · [Naval audio](docs/audio-assets.md)
 - [Infantry assets](docs/infantry-assets.md) · [Beach surfaces and detail](docs/pillbox-visual-assets.md)

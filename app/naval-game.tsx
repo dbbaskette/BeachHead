@@ -1,5 +1,8 @@
 'use client';
-import { assetUrl } from '@/lib/asset-url';
+import { TouchHold } from '@/lib/touch-input';
+import { useCampaignWin } from './campaign-save';
+import { MissionMenu } from './mission-menu';
+import type { Mission } from '@/lib/campaign';
 import { TouchControls, useTouchLayout } from './touch-controls';
 import './naval.css';
 import { TouchDrag, type TouchAxis } from '@/lib/touch-input';
@@ -23,7 +26,6 @@ import {
   Waves,
   Maximize,
   Shield,
-  Plane,
   ArrowUpRight,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -38,7 +40,8 @@ import {
 } from '@/lib/naval/simulation';
 import { NavalAudio } from '@/lib/naval/audio';
 import { registerNavalTools } from '@/lib/naval/webmcp';
-import { settings, useSettings } from '@/lib/settings';
+import { TouchResponsePicker } from './touch-response';
+import { settings, useSettings, touchGain } from '@/lib/settings';
 import { shallowEqual } from '@/lib/hud-utils';
 import { flushSync } from 'react-dom';
 import type { NavalScene } from '@/lib/naval/scene';
@@ -57,21 +60,11 @@ function pulse(element: HTMLElement | null, name: string) {
 
 export default function NavalGame({
   onContinue,
-  onPractice,
-  onAir,
-  onFlak,
-  onBunker,
-  onTank,
-  onStart,
+  onSelect,
   campaign,
 }: {
   onContinue: () => void;
-  onPractice: () => void;
-  onAir: () => void;
-  onFlak: () => void;
-  onBunker: () => void;
-  onTank: () => void;
-  onStart: (campaign: boolean) => void;
+  onSelect: (mission: Mission, campaign: boolean) => void;
   campaign: boolean;
 }) {
   const host = useRef<HTMLDivElement>(null),
@@ -93,6 +86,7 @@ export default function NavalGame({
   const [selected, setSelected] = useState(0);
   const [resultsReady, setResultsReady] = useState(false);
   const resultsReadyRef = useRef(false);
+  const prepareScene = useRef<(() => NavalScene) | null>(null);
   const wakeRef = useRef<() => void>(() => {});
   const redrawRef = useRef<() => void>(() => {});
   const lastHudDigest = useRef<Record<string, unknown> | null>(null);
@@ -104,11 +98,11 @@ export default function NavalGame({
   const mouseFiring = useRef(false);
   const touch = useTouchLayout();
   const touchAxis = useRef<TouchAxis>({ x: 0, y: 0 });
-  const touchFiring = useRef(false);
+  const touchFiring = useRef(new TouchHold());
   const drag = useRef(new TouchDrag());
   const clearTouch = () => {
     touchAxis.current = { x: 0, y: 0 };
-    touchFiring.current = false;
+    touchFiring.current.clear();
     drag.current.clear();
   };
   const publish = () => {
@@ -157,6 +151,20 @@ export default function NavalGame({
     if (immediate) publish();
   };
   const start = () => {
+    // The menu is a still. Avoid allocating an entire naval battlefield
+    // (including its reflection targets) when opening another mission.
+    if (!scene.current) {
+      if (!prepareScene.current) return;
+      try {
+        scene.current = prepareScene.current();
+        scene.current.onResize = redrawRef.current;
+      } catch {
+        setError(
+          'This game needs WebGL 2. Enable hardware acceleration in your browser, then reload.',
+        );
+        return;
+      }
+    }
     resultsReadyRef.current = false;
     setResultsReady(false);
     battle.current = createBattle();
@@ -221,7 +229,7 @@ export default function NavalGame({
       victoryTime = 0;
     audio.current = new NavalAudio();
     audio.current.setEnabled(!settings.get().muted);
-    void audio.current.preload();
+
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
       const b = battle.current;
@@ -335,25 +343,25 @@ export default function NavalGame({
     import('@/lib/naval/scene')
       .then(({ NavalScene }) => {
         if (cancelled || !host.current) return;
-        try {
-          scene.current = new NavalScene(host.current, (message) => {
+        const container = host.current;
+        prepareScene.current = () =>
+          new NavalScene(container, (message) => {
             blur();
             setError(message);
           });
-          setLoaded(true);
-        } catch {
-          setError(
-            'This game needs WebGL 2. Enable hardware acceleration in your browser, then reload.',
-          );
-          return;
-        }
         const redraw = () => {
-          if (cancelled || !scene.current || frame) return;
+          if (
+            cancelled ||
+            !scene.current ||
+            frame ||
+            battle.current.status === 'ready'
+          )
+            return;
           scene.current.render(
             battle.current,
             0,
             reduced.current,
-            optic.current && battle.current.status !== 'ready',
+            optic.current,
           );
         };
         const animate = (now: number) => {
@@ -379,7 +387,11 @@ export default function NavalGame({
               b.range,
             );
             setAim(b, b.heading + thumb.heading, b.range + thumb.range);
-            if (held('Space') || mouseFiring.current || touchFiring.current)
+            if (
+              touchFiring.current.sample() ||
+              held('Space') ||
+              mouseFiring.current
+            )
               fire(b);
             const before = b.status;
             accumulator += dt;
@@ -496,8 +508,7 @@ export default function NavalGame({
         };
         wakeRef.current = wake;
         redrawRef.current = redraw;
-        scene.current.onResize = redraw;
-        frame = requestAnimationFrame(animate);
+        setLoaded(true);
       })
       .catch(() =>
         setError('The 3D engine could not load. Reload the game to try again.'),
@@ -518,6 +529,7 @@ export default function NavalGame({
       window.removeEventListener('pointercancel', releaseMouse);
       wheelHost?.removeEventListener('wheel', wheel);
       document.removeEventListener('visibilitychange', visibility);
+      prepareScene.current = null;
       scene.current?.dispose();
       scene.current = null;
       audio.current?.dispose();
@@ -541,6 +553,7 @@ export default function NavalGame({
     });
     // Actions read stable simulation refs; registration follows engine readiness.
   }, [loaded, error]);
+  useCampaignWin('naval', campaign, hud.status);
   const playing = hud.status === 'playing',
     ready = hud.status === 'ready',
     paused = hud.status === 'paused',
@@ -605,8 +618,8 @@ export default function NavalGame({
           const delta = drag.current.move(e.pointerId, e.clientX, e.clientY);
           if (!delta) return;
           const change = mouseAimDelta(
-            delta.x * 2,
-            delta.y,
+            delta.x * 2 * touchGain(),
+            delta.y * touchGain(),
             optic.current,
             false,
             battle.current.range,
@@ -633,11 +646,12 @@ export default function NavalGame({
       <header className="topbar">
         <div className="brand">
           <Anchor size={22} />
-          <span>BEACH HEAD</span>
-          <span className="edition">Battle Stations</span>
+          <span>{ready ? 'Battle Stations' : 'BEACH HEAD'}</span>
+          {!ready && <span className="edition">Battle Stations</span>}
         </div>
         <div className="top-actions">
-          <span className="mission-time">{time(hud.time)}</span>
+          {ready && touch && <TouchResponsePicker />}
+          {!ready && <span className="mission-time">{time(hud.time)}</span>}
           {hud.status === 'won' && !resultsReady && (
             <Button
               variant="ghost"
@@ -740,141 +754,14 @@ export default function NavalGame({
       <div ref={damageFlash} className="naval-damage" aria-hidden="true" />
       {playing && <output ref={incoming} className="naval-incoming" />}
       {ready && !error && (
-        <section className="briefing main-menu" aria-label="Main menu">
-          <div className="main-menu-intro">
-            <div className="operation">
-              <span /> Choose your mission
-            </div>
-            <h1>
-              BEACH <br />
-              HEAD
-              <span className="title-rule" />
-            </h1>
-            <h2>Battle Stations</h2>
-            <p className="briefing-copy">
-              Lead the Allied fleet toward shore, then switch sides to defend
-              against the landing from a German antiaircraft battery, aircraft,
-              and pillbox.
-            </p>
-            <div className="legacy-note">
-              Inspired by the 1983 classic.
-              <br />A new landing begins here.
-            </div>
-          </div>
-          {touch && (
-            <p className="touch-menu-hint">
-              Touch controls included · Landscape gives you a wider view
-            </p>
-          )}
-          <nav className="mission-tiles" aria-label="Play modes">
-            <button
-              className="mission-tile campaign-tile"
-              aria-label="Play campaign"
-              disabled={!loaded}
-              onClick={() => {
-                onStart(true);
-                start();
-              }}
-            >
-              <span className="mission-tile-copy">
-                <strong>Play campaign</strong>
-                <span>
-                  {loaded
-                    ? 'Sea. Flak. Air. Beach. Play the four full stages.'
-                    : 'Preparing the guns…'}
-                </span>
-              </span>
-              <Play size={32} aria-hidden="true" />
-            </button>
-            <button
-              className="mission-tile naval-tile"
-              aria-label="Play Stage 1 — Naval battle"
-              disabled={!loaded}
-              onClick={() => {
-                onStart(false);
-                start();
-              }}
-            >
-              <Anchor className="mission-tile-art" aria-hidden="true" />
-              <span className="mission-stage">Stage 1</span>
-              <strong>Naval battle</strong>
-              <span>Allied fleet · Break the blockade</span>
-              <span className="mission-tile-action">
-                Play Stage 1 <ArrowUpRight size={18} aria-hidden="true" />
-              </span>
-            </button>
-            <button
-              className="mission-tile flak-tile"
-              onClick={onFlak}
-              aria-label="Play Stage 2 — Hold the skies"
-            >
-              <Crosshair className="mission-tile-art" aria-hidden="true" />
-              <span className="mission-stage">Stage 2</span>
-              <strong>Hold the skies</strong>
-              <span>German flak battery · Stop the airborne assault</span>
-              <span className="mission-tile-action">
-                Play Stage 2 <ArrowUpRight size={18} aria-hidden="true" />
-              </span>
-            </button>
-            <button
-              className="mission-tile air-tile"
-              onClick={onAir}
-              aria-label="Play Stage 3 — Air assault"
-            >
-              <Plane className="mission-tile-art" aria-hidden="true" />
-              <span className="mission-stage">Stage 3</span>
-              <strong>Air assault</strong>
-              <span>German aircraft · Strike the landing</span>
-              <span className="mission-tile-action">
-                Play Stage 3 <ArrowUpRight size={18} aria-hidden="true" />
-              </span>
-            </button>
-            <button
-              className="mission-tile beach-tile"
-              aria-label="Play Stage 4 — Hold the beach"
-              onClick={onPractice}
-            >
-              <Shield className="mission-tile-art" aria-hidden="true" />
-              <span className="mission-stage">Stage 4</span>
-              <strong>Hold the beach</strong>
-              <span>German pillbox · Final stand</span>
-              <span className="mission-tile-action">
-                Play Stage 4 <ArrowUpRight size={18} aria-hidden="true" />
-              </span>
-            </button>
-            <button
-              className="mission-tile bunker-tile"
-              aria-label="Play Stage 5 — Beneath the guns"
-              onClick={onBunker}
-              style={{
-                backgroundImage: `linear-gradient(90deg, #181b1bf2, #181b1b99), url("${assetUrl('/images/stage-4-bunker-concept.jpg')}")`,
-              }}
-            >
-              <span className="mission-stage">Stage 5 · Radio silence</span>
-              <strong>Beneath the guns</strong>
-              <span>Explore the bunker · Plant charges · Escape</span>
-              <span className="mission-tile-action">
-                Play Stage 5 <ArrowUpRight size={18} aria-hidden="true" />
-              </span>
-            </button>
-            <button
-              className="mission-tile tank-tile"
-              aria-label="Play Stage 6 — Breakout"
-              onClick={onTank}
-            >
-              <Shield className="mission-tile-art" aria-hidden="true" />
-              <span className="mission-stage">Stage 6 · Inland advance</span>
-              <strong>Breakout</strong>
-              <span>
-                Command a Sherman · Fight through the village · Secure the
-                bridge
-              </span>
-              <span className="mission-tile-action">
-                Play Stage 6 <ArrowUpRight size={18} aria-hidden="true" />
-              </span>
-            </button>
-          </nav>
-        </section>
+        <MissionMenu
+          loaded={loaded}
+          touch={touch}
+          select={(mission, campaign) => {
+            onSelect(mission, campaign);
+            if (mission === 'naval') start();
+          }}
+        />
       )}
       {(paused || (finished && (hud.status === 'lost' || resultsReady))) &&
         !error && (
@@ -923,6 +810,11 @@ export default function NavalGame({
                     <b>{time(hud.time)}</b>
                     <span>Time</span>
                   </div>
+                </div>
+              )}
+              {touch && hud.status === 'paused' && (
+                <div>
+                  <TouchResponsePicker />
                 </div>
               )}
               <Button
@@ -979,7 +871,7 @@ export default function NavalGame({
             touchAxis.current = axis;
           }}
           onFire={(value) => {
-            touchFiring.current = value;
+            touchFiring.current.set(value);
           }}
           fireLabel={hud.reload > 0 ? 'Reloading' : 'Fire guns'}
           fireDetail={
@@ -1180,7 +1072,9 @@ export default function NavalGame({
         <span>
           <kbd>Esc</kbd> Pause
         </span>
-        <span className="prototype">Naval combat prototype</span>
+        <span className="prototype">
+          {campaign ? 'Campaign · 01 / 06' : 'Naval battle'}
+        </span>
       </div>
     </main>
   );

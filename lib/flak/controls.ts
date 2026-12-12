@@ -1,6 +1,11 @@
 import { BunkerControls, type ControlRole } from '../bunker/controls';
 /** Preserve a brief tap that starts and ends between two animation frames. */
 export class FlakControls extends BunkerControls {
+  constructor() {
+    // The fire contact stays independent of the aiming thumb, even if
+    // pointer capture fails and a move event lands on the canvas.
+    super(false);
+  }
   private queuedShot = false;
   override begin(
     role: ControlRole,

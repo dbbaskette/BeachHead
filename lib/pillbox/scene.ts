@@ -1,3 +1,4 @@
+import { BlastClouds } from '../blast-clouds';
 import { surfaceTexture } from '../surface-texture';
 import { AIM_PLANE_HEIGHT, boundBeachSwipe } from './swipe-bounds';
 import { BeachPhoneSight } from './phone-sight';
@@ -271,6 +272,7 @@ function canvasTexture(draw: (ctx: CanvasRenderingContext2D) => void) {
 export class PillboxScene {
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
+  private blasts = new BlastClouds(this.scene);
   private camera = new THREE.PerspectiveCamera(55, 1, 0.25, 2800);
   private phoneSight: BeachPhoneSight | null = null;
   private phoneZoom = false;
@@ -357,7 +359,7 @@ export class PillboxScene {
     );
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.12;
+    this.renderer.toneMappingExposure = 1.02;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     host.appendChild(this.renderer.domElement);
@@ -448,7 +450,7 @@ export class PillboxScene {
     this.scene.background = BEACH_HAZE.clone();
     // Warm sea haze: distant craft and the far shoreline sink into it, so the
     // near beach reads as the foreground.
-    this.scene.fog = new THREE.Fog(BEACH_HAZE.clone(), 90, 760);
+    this.scene.fog = new THREE.Fog(BEACH_HAZE.clone(), 110, 980);
     this.battleSmoke = new BattleSmoke(this.scene);
     this.camera.position.set(0, 9.2, 8.2);
     this.camera.lookAt(0, 0, -48);
@@ -572,7 +574,11 @@ export class PillboxScene {
       this.geometries.push(g);
       return g;
     };
-    this.scene.add(mesh(geo(createBeachGeometry()), sand, [0, 0, 0]));
+    const beach = mesh(geo(createBeachGeometry()), sand, [0, 0, 0]);
+    // The sand receives silhouettes from above. Its shallow contours need
+    // no second full-resolution draw into the sun's shadow map.
+    beach.castShadow = false;
+    this.scene.add(beach);
 
     // Heavy embrasure: the darkness and close framing make the player visibly occupy a bunker.
     this.scene.add(
@@ -1309,7 +1315,7 @@ export class PillboxScene {
         if (event.strafe) {
           // Thirteen cannon strikes in a second and a half: cheap pooled bursts,
           // with every third one carrying the full blast and its camera kick.
-          this.spawnBurst(event.x, event.z, 1.35);
+          this.spawnBurst(event.x, event.z, 1.35, true);
           this.scorch.add(event.x, event.z, 6.5);
           if (Math.round(event.x / 4) % 3 === 0)
             this.grenadeBlast.trigger(event.x, event.z, 0.12);
@@ -1325,8 +1331,7 @@ export class PillboxScene {
         break;
       case 'jeep-destroyed': {
         const y = beachHeight(event.x, event.z) + 1.2;
-        this.spawnFlash(event.x, y, event.z, '#ffb354', 5.5, 0.34, 14);
-        this.spawnFlash(event.x, y + 1.5, event.z, '#ff7a2a', 3.5, 0.6, 7);
+        this.blasts.emit(event.x, y, event.z, 7.5);
         this.spawnBurst(event.x, event.z, 1.3);
         this.scorch.add(event.x, event.z, 9);
         this.grenadeBlast.trigger(event.x, event.z, 0.1);
@@ -1532,11 +1537,19 @@ export class PillboxScene {
   }
 
   /** A pooled ground burst: fireball, a crown of thrown sand and dark smoke. */
-  private spawnBurst(x: number, z: number, scale: number) {
+  private spawnBurst(x: number, z: number, scale: number, rapid = false) {
     const y = beachHeight(x, z);
     const water = z < SURF_LINE;
-    this.spawnFlash(x, y + 1.2, z, '#ffd58a', 3.4 * scale, 0.16, 16 * scale);
-    this.spawnFlash(x, y + 1.6, z, '#ff7b2c', 2.2 * scale, 0.3, 8 * scale);
+    // A line of overlapping strikes needs a shorter, narrower puff than a single blast.
+    if (!water)
+      this.blasts.emit(
+        x,
+        y + 0.45,
+        z,
+        (rapid ? 2.6 : 4.2) * scale,
+        rapid ? 'spark' : 'sand',
+      );
+    this.spawnFlash(x, y + 1.2, z, '#ffd58a', 3.4 * scale, 0.11, 12 * scale);
     for (let i = 0; i < 9; i++) {
       const angle = i * 0.7 + Math.random() * 0.4;
       const out = (2.2 + Math.random() * 3.2) * scale;
@@ -1765,6 +1778,7 @@ export class PillboxScene {
     this.bloodDrops.length = 0;
     this.bloodStains.length = 0;
     this.helmets.length = 0;
+    this.blasts.clear();
     this.flashPool.clear();
     this.dustPool.clear();
     this.tracerPool.clear();
@@ -1898,6 +1912,7 @@ export class PillboxScene {
       this.flashes[flashWrite++] = f;
     }
     this.flashes.length = flashWrite;
+    this.blasts.update(activeDt);
     this.flashPool.commit(flashWrite, this.visualTime);
 
     for (const impact of this.pendingImpacts)
@@ -2110,6 +2125,7 @@ export class PillboxScene {
     this.surfaceMaps?.dispose();
     this.environment?.dispose();
     this.post?.dispose();
+    this.blasts.dispose();
     this.flashPool.dispose();
     this.dustPool.dispose();
     this.tracerPool.dispose();

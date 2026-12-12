@@ -18,23 +18,10 @@ export default function Campaign() {
   return mission === 'naval' ? (
     <NavalGame
       campaign={campaign}
-      onStart={(campaign) =>
-        dispatch({ type: 'begin', mission: 'naval', campaign })
+      onSelect={(mission, campaign) =>
+        dispatch({ type: 'begin', mission, campaign })
       }
       onContinue={advance}
-      onPractice={() =>
-        dispatch({ type: 'begin', mission: 'beach', campaign: false })
-      }
-      onFlak={() =>
-        dispatch({ type: 'begin', mission: 'flak', campaign: false })
-      }
-      onAir={() => dispatch({ type: 'begin', mission: 'air', campaign: false })}
-      onTank={() =>
-        dispatch({ type: 'begin', mission: 'tank', campaign: false })
-      }
-      onBunker={() =>
-        dispatch({ type: 'begin', mission: 'bunker', campaign: false })
-      }
     />
   ) : mission === 'flak' ? (
     <Suspense
@@ -52,7 +39,7 @@ export default function Campaign() {
     <Suspense
       fallback={<div className="air-loading">Preparing the Sherman…</div>}
     >
-      <TankGame onReturn={menu} />
+      <TankGame campaign={campaign} onReturn={menu} />
     </Suspense>
   ) : mission === 'bunker' ? (
     <Suspense
@@ -60,8 +47,12 @@ export default function Campaign() {
     >
       <BunkerGame
         onReturn={menu}
-        onBreakout={() =>
-          dispatch({ type: 'begin', mission: 'tank', campaign: false })
+        campaign={campaign}
+        onBreakout={
+          campaign
+            ? advance
+            : () =>
+                dispatch({ type: 'begin', mission: 'tank', campaign: false })
         }
       />
     </Suspense>
@@ -69,7 +60,7 @@ export default function Campaign() {
     <Suspense
       fallback={<div className="air-loading">Preparing the position…</div>}
     >
-      <PillboxGame campaign={campaign} onReturn={menu} />
+      <PillboxGame onContinue={advance} campaign={campaign} onReturn={menu} />
     </Suspense>
   );
 }

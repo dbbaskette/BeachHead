@@ -21,9 +21,8 @@ const BILLBOARD_FBM_GLSL = /* glsl */ `
 
 export type BillboardOptions = {
   blending: 'normal' | 'additive';
-  kind: 'smoke' | 'fire';
   renderOrder?: number;
-};
+} & ({ kind: 'smoke' | 'fire' } | { kind: 'custom'; fragmentShader: string });
 
 /** Fixed-capacity camera-facing billboard pool with FBM turbulence and proper fog/tonemapping. */
 export class BillboardPool {
@@ -126,8 +125,10 @@ export class BillboardPool {
     `;
 
     const fragmentShader =
-      options.kind === 'fire'
-        ? /* glsl */ `
+      options.kind === 'custom'
+        ? options.fragmentShader
+        : options.kind === 'fire'
+          ? /* glsl */ `
           uniform float uTime;
           varying vec2 vUv;
           varying float vAlpha;
@@ -164,7 +165,7 @@ export class BillboardPool {
             #include <colorspace_fragment>
           }
         `
-        : /* glsl */ `
+          : /* glsl */ `
           uniform float uTime;
           varying vec2 vUv;
           varying float vAlpha;

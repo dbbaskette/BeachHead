@@ -1,4 +1,5 @@
 'use client';
+import { useCampaignWin } from './campaign-save';
 import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
@@ -52,7 +53,8 @@ import { assetUrl } from '@/lib/asset-url';
 import { PillboxAudio } from '@/lib/pillbox/audio';
 import { GuardVoiceDirector } from '@/lib/bunker/guard-voices';
 import { BunkerVoiceAudio } from '@/lib/bunker/voice-audio';
-import { settings, useSettings } from '@/lib/settings';
+import { TouchResponsePicker } from './touch-response';
+import { settings, useSettings, touchGain } from '@/lib/settings';
 import { shallowEqual } from '@/lib/hud-utils';
 import type { BunkerScene } from '@/lib/bunker/scene';
 
@@ -78,9 +80,11 @@ const snapshot = (b: BunkerState) => ({
 });
 export default function BunkerGame({
   onReturn,
+  campaign = false,
   onBreakout,
 }: {
   onReturn: () => void;
+  campaign?: boolean;
   onBreakout?: () => void;
 }) {
   const host = useRef<HTMLDivElement>(null),
@@ -247,7 +251,12 @@ export default function BunkerGame({
       }
       const previousStick = controls.current.stick,
         previousAimStick = controls.current.aimStick;
-      const delta = controls.current.move(e.pointerId, e.clientX, e.clientY);
+      const delta = controls.current.move(
+        e.pointerId,
+        e.clientX,
+        e.clientY,
+        touchGain(),
+      );
       if (
         previousStick !== controls.current.stick ||
         previousAimStick !== controls.current.aimStick
@@ -424,6 +433,7 @@ export default function BunkerGame({
     if (role === 'fire' || (role === 'look' && e.pointerType === 'mouse'))
       shootBunker(battle.current);
   };
+  useCampaignWin('bunker', campaign, hud.status);
   const playing = hud.status === 'playing';
   return (
     <main
@@ -801,7 +811,12 @@ export default function BunkerGame({
                 </ol>
               </div>
             )}
-            {!error && (
+            {touch && hud.status === 'paused' && (
+              <div>
+                <TouchResponsePicker />
+              </div>
+            )}
+            {!error && !(campaign && hud.status === 'won') && (
               <button
                 className="bunker-primary"
                 disabled={!loaded}

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as THREE from 'three';
+import { BlastClouds } from './blast-clouds';
 import { NavalEffects } from './naval/effects';
 import {
   BillboardPool,
@@ -160,7 +161,7 @@ void test('createMuzzleFlashMesh and createBloodSplatMaterial expose HDR additiv
 void test('NavalEffects bounds particle pools and releases all GPU resources once on double dispose', () => {
   const scene = new THREE.Scene();
   const fx = new NavalEffects(scene);
-  assert.equal(scene.children.length, 2);
+  assert.equal(scene.children.length, 3);
 
   const tracked = new Set<THREE.BufferGeometry | THREE.Material>();
   for (const child of scene.children) {
@@ -186,5 +187,54 @@ void test('NavalEffects bounds particle pools and releases all GPU resources onc
   fx.dispose();
   fx.dispose();
   assert.equal(disposed, tracked.size);
+  assert.equal(scene.children.length, 0);
+});
+
+void test('blast lobes expand, pause, rise and dissipate in a single bounded batch', () => {
+  const scene = new THREE.Scene();
+  const effects = new BlastClouds(scene);
+  const mesh = scene.getObjectByName('blast-clouds') as THREE.InstancedMesh<
+    THREE.PlaneGeometry,
+    THREE.ShaderMaterial
+  >;
+  assert.equal(mesh.count, 0);
+  assert.equal(mesh.material.blending, THREE.NormalBlending);
+  assert.equal(mesh.material.depthWrite, false);
+  const { aCenter, aScale, aAlpha } = mesh.geometry.attributes;
+  effects.emit(11, 2, -40, 6);
+  effects.update(0.12);
+  assert.ok(mesh.count > 1);
+  const size = aScale.getX(0),
+    y = aCenter.getY(0);
+  const initial = Array.from(aCenter.array);
+  effects.update(0);
+  assert.deepEqual(Array.from(aCenter.array), initial);
+  effects.update(0.42);
+  assert.ok(aScale.getX(0) > size);
+  assert.ok(aCenter.getY(0) > y);
+  effects.update(0.78);
+  assert.ok(aAlpha.getX(0) < 0.4);
+  effects.update(0.6);
+  assert.equal(mesh.count, 0);
+
+  for (let i = 0; i < 100; i++) effects.emit(i, 0, 0, 2, 'sand');
+  effects.update(0.15);
+  assert.equal(mesh.count, mesh.instanceMatrix.count);
+  assert.equal(scene.children.length, 1);
+  for (let i = 0; i < mesh.count; i++) assert.ok(aCenter.getX(i) > 90);
+  effects.clear();
+  assert.equal(mesh.count, 0);
+  effects.emit(11, 2, -40, 6);
+  effects.update(0.12);
+  assert.deepEqual(
+    Array.from(aCenter.array).slice(0, mesh.count * 3),
+    initial.slice(0, mesh.count * 3),
+  );
+  const noise = mesh.material.uniforms.turbulence.value as THREE.Texture;
+  let disposed = 0;
+  noise.addEventListener('dispose', () => disposed++);
+  effects.dispose();
+  effects.dispose();
+  assert.equal(disposed, 1);
   assert.equal(scene.children.length, 0);
 });

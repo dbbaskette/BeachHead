@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { thumbAxis, TouchDrag, mobilePixelRatio } from '../touch-input';
+import {
+  thumbAxis,
+  TouchDrag,
+  TouchHold,
+  mobilePixelRatio,
+} from '../touch-input';
 import { mouseAimDelta } from './mouse-aim';
 import { createBattle, setAim } from './simulation';
 
@@ -60,4 +65,27 @@ void test('mobile rendering caps high density screens without upscaling low dens
   assert.equal(mobilePixelRatio(3, true), 1.25);
   assert.equal(mobilePixelRatio(3, false), 1.75);
   assert.equal(mobilePixelRatio(1, true), 1);
+});
+
+void test('touch sensitivity keeps a quiet center and full travel', () => {
+  assert.ok(thumbAxis(25, 0, 42, 0.65).x < thumbAxis(25, 0).x);
+  assert.ok(thumbAxis(25, 0, 42, 1.4).x > thumbAxis(25, 0).x);
+  assert.equal(thumbAxis(1, 0, 42, 1.4).x, 0);
+  assert.equal(thumbAxis(42, 0, 42, 0.65).x, 1);
+});
+
+void test('taps survive one tick, held input repeats, pause discards pending taps', () => {
+  const button = new TouchHold();
+  button.set(true);
+  button.set(false);
+  assert.equal(button.sample(), true);
+  assert.equal(button.sample(), false);
+  button.set(true);
+  assert.equal(button.sample(), true);
+  assert.equal(button.sample(), true);
+  button.set(false);
+  assert.equal(button.sample(), false);
+  button.set(true);
+  button.clear();
+  assert.equal(button.sample(), false);
 });
