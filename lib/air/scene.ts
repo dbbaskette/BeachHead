@@ -11,8 +11,8 @@ import { makeCoastalAtmosphere } from './coastal-atmosphere';
 import { placePilotCamera } from './pilot-view';
 import { makeChasePlane } from './chase-plane';
 import { terrainHeight } from './targets';
-import { CENTERS, SLIDE } from './flight';
-import { GRAVITY, LOCK_RADIUS, bombAim, bombLock } from './weapons';
+import { AIM_FAR, AIM_NEAR, CENTERS, SLIDE } from './flight';
+import { LOCK_RADIUS, bombAim, bombLock } from './weapons';
 import { createBloomComposer } from '../post-processing';
 import { TracerPool, createBombGeometry } from '../vfx';
 import {
@@ -273,6 +273,28 @@ export class AirScene {
     this.applyLens();
     this.camera.updateProjectionMatrix();
     this.predictTime = -1;
+  }
+  /** Pick in screen space so tapping a deck above the water selects its boat. */
+  pickTarget(b: AirBattle, x: number, y: number) {
+    let best = 24,
+      id: string | null = null;
+    const dir = b.pass === 1 ? -1 : 1;
+    for (const t of b.targets) {
+      const ahead = (b.aircraft.position.z - t.position.z) * dir;
+      if (!t.active || t.health <= 0 || ahead < AIM_NEAR || ahead > AIM_FAR)
+        continue;
+      const screen = this.project({
+        ...t.position,
+        y: t.position.y + t.half.y,
+      });
+      if (!screen.visible) continue;
+      const distance = Math.hypot(x - screen.x, y - screen.y);
+      if (distance < best) {
+        best = distance;
+        id = t.id;
+      }
+    }
+    return id;
   }
   /** Surface point under a screen position (NDC), or a far point along the same bearing. */
   pick(nx: number, ny: number): Vec3 {
@@ -606,20 +628,18 @@ export class AirScene {
     // A pointed sight moves the bomb ring with the cursor, so it is solved every frame.
     if (this.predictTime < 0 || f.aim || b.time - this.predictTime > 0.1) {
       this.predictTime = b.time;
-      this.bomb =
+      const impact =
         b.bombs && b.phase === 'attack'
-          ? (predictImpact(
+          ? predictImpact(
               bombSolution(f, b.released % 2, bombAim(b)),
               b.targets,
-            )?.position ?? null)
+            )
           : null;
-      this.bombTarget = this.bomb
-        ? (bombLock(
-            b.targets,
-            this.bomb,
-            Math.sqrt((2 * Math.max(1, f.position.y)) / GRAVITY),
-          )?.id ?? null)
-        : null;
+      this.bomb = impact?.position ?? null;
+      this.bombTarget =
+        impact && b.bombCooldown <= 0
+          ? (bombLock(b.targets, impact.position, impact.seconds)?.id ?? null)
+          : null;
       const guns = gunSolutions(f);
       const avg = {
         origin: {
@@ -648,7 +668,7 @@ export class AirScene {
         LOCK_RADIUS *
           (locked && !reduced ? 1 + Math.sin(b.time * 14) * 0.05 : 1),
       );
-      this.bombRing.material.color.set(locked ? '#ff5236' : '#ffd27a');
+      this.bombRing.material.color.set(locked ? '#68ffae' : '#ffd27a');
       this.bombRing.material.opacity = locked ? 0.95 : 0.6;
     }
     this.renderer.info.reset();

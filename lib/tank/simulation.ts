@@ -57,6 +57,7 @@ export type Enemy = Point & {
   aim: Point;
 };
 export type Shell = Point & {
+  direct?: boolean;
   id: number;
   vx: number;
   vy: number;
@@ -395,6 +396,7 @@ function fire(s: TankState, sight: TankInput['sight']) {
     vz: dz * v,
     age: 0,
     enemy: false,
+    direct: !!sight,
     mg,
     damage: mg ? 12 : 95,
     source: 'player',
@@ -615,10 +617,14 @@ function step(s: TankState, dt: number, input: TankInput) {
     const old = { x: r.x, y: r.y, z: r.z };
     r.age += dt;
     r.x += r.vx * dt;
-    r.y += r.vy * dt - 0.5 * 9.81 * dt * dt;
+    // A shot aimed through the HUD should reach the sampled crosshair surface.
+    const gravity = r.direct ? 0 : 9.81;
+    r.y += r.vy * dt - 0.5 * gravity * dt * dt;
     r.z += r.vz * dt;
-    r.vy -= 9.81 * dt;
-    let nearest = 2;
+    r.vy -= gravity * dt;
+    // Stop at the ground crossing within this frame, before any object beyond it.
+    const ground = r.y <= 0 ? old.y / (old.y - r.y || 1) : 2;
+    let nearest = ground;
     let victim: Cover | Enemy | 'player' | null = null;
     for (const c of s.cover) {
       const t = coverHit(old, r, c);
@@ -664,8 +670,13 @@ function step(s: TankState, dt: number, input: TankInput) {
         breakCover(s, victim, r.mg ? 2 : r.damage, at);
       else enemyHit(s, victim, r, at);
       r.age = 99;
-    } else if (r.y <= 0) {
-      event(s, 'impact', { x: r.x, y: 0, z: r.z }, r.mg ? 0.12 : 0.7, {
+    } else if (ground <= 1) {
+      const at = {
+        x: old.x + (r.x - old.x) * ground,
+        y: 0,
+        z: old.z + (r.z - old.z) * ground,
+      };
+      event(s, 'impact', at, r.mg ? 0.12 : 0.7, {
         surface: 'earth',
         normal: { x: 0, y: 1, z: 0 },
       });

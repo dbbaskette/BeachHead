@@ -20,7 +20,7 @@
   display: block;
 }
 .tank-look {
-  cursor: crosshair;
+  cursor: none;
 }
 .tank-header {
   position: absolute;

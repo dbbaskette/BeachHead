@@ -35,3 +35,9 @@ Replaced the flat sand plane and rectangular road overlays with a continuous ter
 Mobile uses 3,200 grass instances and a reduced terrain grid; desktop uses 6,400 grass instances. Puddles batch into one draw, stones and grass are instanced, and no additional shadow lights or external assets were added. Physical-phone frame rate remains unmeasured.
 
 After this pass: **195 tests passed**, TypeScript, scoped lint, whitespace checks and the Pages-path production build passed. Terrain tests verify collision-aligned foundations, continuous banks, recessed river water space, and connected road placement. Desktop and 844×390 responsive browser playtests rendered without console errors; drive/aim pad release did not pause the mission. Logs: `/tmp/beach-head-breakout-ci/terrain-*.log`. The previously documented Tart infrastructure limitation still applies.
+
+## Checking aim on high-density displays
+
+Use device emulation at 3× pixel density in both 844 × 390 and 390 × 844. Check that the canvas bounding rectangle matches the viewport after rotating. Its drawing buffer can be larger. The center dot should match the projected camera axis at (422, 195) in landscape and (195, 337.6) in portrait. A 1× test alone misses the scaling regression.
+
+Leave Drive untouched, swipe the view to the side, and align the dot with a stationary object. Tap Fire. Check that the impact is on the marked surface, then repeat with the precision sight. Confirm a shot clear of the object still misses.

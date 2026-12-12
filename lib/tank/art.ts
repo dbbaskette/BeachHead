@@ -190,7 +190,7 @@ function createArmorPbrTextures(addTex: (t: T.Texture) => void) {
       heights[y * size + x] = h;
       const base = Math.max(
         130,
-        Math.min(242, Math.round(196 + (cast - 0.5) * 42 + weld * 20)),
+        Math.min(242, Math.round(202 + (cast - 0.5) * 76 + weld * 26)),
       );
       const o = (y * size + x) * 4;
       diffuse[o] = diffuse[o + 1] = diffuse[o + 2] = base;
@@ -248,16 +248,21 @@ function applyArmorWeathering(mat: T.MeshStandardMaterial) {
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <map_fragment>',
       `#include <map_fragment>
-       float armorMud = (1.0 - smoothstep(0.42, 1.05, vArmorY)) * 0.68;
-       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.24, 0.21, 0.14), armorMud);`,
+       // Reuse the cast-metal grain at different scales for streaks and dried soil.
+       float streak = texture2D(map, vMapUv*vec2(1.6,.23)).r;
+       float speckle = texture2D(map, vMapUv*2.4).r;
+       float dirtLine = vArmorY + (streak-.6)*2.6 + (speckle-.6)*1.85;
+       float armorMud = (1.0 - smoothstep(.56, 1.65, dirtLine)) * .72;
+       diffuseColor.rgb *= .75 + streak*.5;
+       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.225,.16,.09)*(.45+speckle), armorMud);`,
     );
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <roughnessmap_fragment>',
       `#include <roughnessmap_fragment>
-       roughnessFactor = mix(roughnessFactor, 0.96, (1.0 - smoothstep(0.42, 1.05, vArmorY)) * 0.68);`,
+       roughnessFactor = mix(roughnessFactor, 0.96, armorMud);`,
     );
   };
-  mat.customProgramCacheKey = () => 'tank-armor-mud-v1';
+  mat.customProgramCacheKey = () => 'tank-armor-mud-v2';
 }
 
 export const SHOP_NAMES = ['BOULANGERIE', 'CAFÉ DU PONT', 'TABAC', 'ÉPICERIE'];
@@ -463,7 +468,7 @@ export class TankArt extends AirArt {
   rust = this.mat('#644836', 0.9);
   awning = this.mat('#a8523f', 0.95);
   hay = this.mat('#b59c58', 1);
-  playerPaint = this.mat('#6c7650', 0.7);
+  playerPaint = this.mat('#79835a', 0.7);
   /** One vertex-coloured material draws every crushable prop kind. */
   propMat = new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 });
   signs?: T.MeshStandardMaterial;
@@ -566,6 +571,11 @@ export class TankArt extends AirArt {
     }
 
     const armor = createArmorPbrTextures((t) => this.textures.add(t));
+    this.canvas.color.set('#b09b70');
+    this.canvas.map = armor.map;
+    this.canvas.normalMap = armor.normalMap;
+    this.canvas.normalScale.set(0.25, 0.25);
+    this.canvas.userData.worldUVScale = 0.85;
     for (const p of [this.olive, this.enemyPaint, this.playerPaint]) {
       p.map = armor.map;
       p.normalMap = armor.normalMap;
@@ -769,7 +779,52 @@ export function makeTank(a: TankArt, enemy = false) {
     a.mesh(turret, a.cylinder, paint, [0.38, 0.96, 0.15], [0.39, 0.14, 0.39]);
     a.soft(turret, a.dark, [0.38, 1.02, -0.05], [0.3, 0.1, 0.15]);
     a.mesh(turret, a.cylinder, a.dark, [-0.48, 0.95, 0.5], [0.018, 1.8, 0.018]);
-    a.soft(turret, a.wood, [0, 0.35, 1.48], [1.5, 0.6, 0.35]);
+    // A rolled tarp with compressed ends and buckled webbing sits on the rear rack.
+    const cloth = a.canvas;
+    a.block(turret, a.dark, [0, 0.09, 1.49], [1.96, 0.07, 0.48]);
+    a.mesh(
+      turret,
+      a.cylinder,
+      cloth,
+      [0, 0.38, 1.5],
+      [0.29, 1.82, 0.29],
+    ).rotation.z = Math.PI / 2;
+    for (const side of [-1, 1]) {
+      a.mesh(
+        turret,
+        a.round,
+        cloth,
+        [side * 0.87, 0.38, 1.5],
+        [0.16, 0.276, 0.27],
+      );
+      for (const x of [0.36, 0.8])
+        a.mesh(
+          turret,
+          a.cylinder,
+          cloth,
+          [side * x, 0.38, 1.5],
+          [0.298, 0.045, 0.298],
+        ).rotation.z = Math.PI / 2;
+      a.mesh(
+        turret,
+        a.cylinder,
+        a.dark,
+        [side * 0.6, 0.38, 1.5],
+        [0.304, 0.09, 0.304],
+      ).rotation.z = Math.PI / 2;
+      a.block(turret, paint, [side * 0.6, 0.4, 1.81], [0.117, 0.105, 0.025]);
+      a.block(turret, a.dark, [side * 0.6, 0.4, 1.827], [0.072, 0.057, 0.015]);
+      a.block(body, paint, [side * 0.96, 0.76, 2.68], [0.28, 0.55, 0.13]);
+      for (let i = 0; i < 4; i++)
+        a.mesh(
+          body,
+          a.cylinder,
+          paint,
+          [side * (0.18 + i * 0.2), 0.64, 2.721],
+          [0.04, 0.042, 0.04],
+        ).rotation.x = Math.PI / 2;
+    }
+    a.block(turret, cloth, [0, 0.32, 1.78], [1.69, 0.071, 0.034]);
     // Open commander's hatch, pintle-mounted .50 cal and spare track on the cheeks.
     const hatch = a.mesh(
       turret,
@@ -779,6 +834,14 @@ export function makeTank(a: TankArt, enemy = false) {
       [0.36, 0.05, 0.36],
     );
     hatch.rotation.x = Math.PI / 2 - 0.25;
+    a.mesh(
+      turret,
+      a.fender,
+      a.dark,
+      [0.38, 1.24, 0.55],
+      [0.42, 0.42, 0.13],
+    ).rotation.x = -0.25;
+    a.block(turret, paint, [0.38, 1.24, 0.61], [0.29, 0.06, 0.06]);
     a.mesh(turret, a.cylinder, a.dark, [-0.3, 1.12, -0.2], [0.035, 0.4, 0.035]);
     a.block(turret, a.dark, [-0.3, 1.36, -0.32], [0.11, 0.13, 0.62]);
     const fifty = a.mesh(
@@ -789,7 +852,7 @@ export function makeTank(a: TankArt, enemy = false) {
       [0.028, 0.9, 0.028],
     );
     fifty.rotation.x = Math.PI / 2;
-    a.block(turret, a.wood, [-0.47, 1.33, -0.22], [0.2, 0.2, 0.3]);
+    a.block(turret, cloth, [-0.47, 1.33, -0.22], [0.2, 0.2, 0.3]);
     for (const side of [-1, 1])
       for (let i = 0; i < 4; i++)
         a.block(
@@ -1574,6 +1637,10 @@ export function makeCover(a: TankArt, c: Cover) {
             [x, y - 0.89, side * (c.d / 2 + 0.11)],
             [1.7, 0.18, 0.35],
           );
+          const front = side * (c.d / 2 + 0.085);
+          a.block(intact, a.stone, [x, y, front], [0.075, 1.62, 0.05]);
+          a.block(intact, a.stone, [x, y + 0.16, front], [1.31, 0.075, 0.05]);
+          a.block(intact, a.stone, [x, y + 0.88, front], [1.62, 0.18, 0.24]);
           for (const dx of [-0.8, 0.8])
             a.soft(
               intact,
