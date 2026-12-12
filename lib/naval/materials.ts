@@ -1,3 +1,4 @@
+import { surfaceTexture } from '../surface-texture';
 import { assetUrl } from '../asset-url';
 import * as THREE from 'three';
 
@@ -178,7 +179,7 @@ export function createNavalMaterials() {
     return t;
   };
   const steel = new THREE.MeshStandardMaterial({
-    color: '#a0aeb0',
+    color: '#ced7d3',
     map: color,
     bumpMap: bump,
     bumpScale: 0.045,
@@ -189,7 +190,7 @@ export function createNavalMaterials() {
     metalness: 0.42,
   });
   const dark = new THREE.MeshStandardMaterial({
-    color: '#364b55',
+    color: '#72848a',
     map: color,
     bumpMap: bump,
     bumpScale: 0.035,
@@ -209,7 +210,7 @@ export function createNavalMaterials() {
     metalness: 0.4,
   });
   const gunmetal = new THREE.MeshStandardMaterial({
-    color: '#46535c',
+    color: '#839297',
     map: color,
     bumpMap: bump,
     bumpScale: 0.018,
@@ -217,7 +218,7 @@ export function createNavalMaterials() {
     aoMap,
     aoMapIntensity: 0.65,
     roughness: 0.4,
-    metalness: 0.8,
+    metalness: 0.56,
   });
   const black = new THREE.MeshStandardMaterial({
     color: '#111c22',
@@ -297,3 +298,41 @@ export function createNavalMaterials() {
   };
 }
 export type NavalMaterials = ReturnType<typeof createNavalMaterials>;
+
+export function createCanopyTexture() {
+  let seed = 1097;
+  const random = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  // One seamless, mipmapped canopy texture shared by all the distant hills.
+  // Accumulate periodic noise at several scales off the render path.
+  const size = 128;
+  const shade = new Float32Array(size * size);
+  for (const cells of [4, 8, 16, 32, 64]) {
+    const grid = Float32Array.from(
+      { length: cells * cells },
+      () => random() - 0.5,
+    );
+    const sample = (x: number, y: number) =>
+      grid[(y % cells) * cells + (x % cells)];
+    for (let y = 0; y < size; y++)
+      for (let x = 0; x < size; x++) {
+        const u = (x * cells) / size,
+          v = (y * cells) / size;
+        const i = Math.floor(u),
+          j = Math.floor(v);
+        shade[y * size + x] += THREE.MathUtils.lerp(
+          THREE.MathUtils.lerp(sample(i, j), sample(i + 1, j), u - i),
+          THREE.MathUtils.lerp(sample(i, j + 1), sample(i + 1, j + 1), u - i),
+          v - j,
+        );
+      }
+  }
+  const leaves = new Uint8ClampedArray(size * size * 4);
+  shade.forEach((value, i) => {
+    const light = 180 + value * 96;
+    leaves.set([light, light + 5, light - 8, 255], i * 4);
+  });
+  return surfaceTexture(new Uint8Array(leaves.buffer), size);
+}

@@ -3076,6 +3076,35 @@ kbd {
   font-size: 11px;
   touch-action: manipulation;
 }
+/* Keep the deck visible between the two thumbs on wide phones. */
+@media (min-width: 640px) and (max-height: 500px) {
+  .naval-game.touch-layout .touch-readouts {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: 12px;
+    max-width: 378px;
+    padding: 4px 4px 4px 12px;
+    background: #0b2028dc;
+  }
+  .naval-game .touch-nav-status > span {
+    font-size: 11px;
+    line-height: 1.3;
+    white-space: nowrap;
+  }
+  .naval-game .touch-nav-status b {
+    font-size: 13px;
+  }
+  .naval-game .touch-target {
+    background: #30484e;
+    border-color: #afc6c280;
+    border-radius: 3px;
+  }
+  .naval-game .touch-target small {
+    font-size: 11px;
+    color: #e2ecea;
+  }
+}
 .touch-target > span {
   display: flex;
   flex-wrap: wrap;

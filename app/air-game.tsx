@@ -19,7 +19,7 @@ import { TouchControls, useTouchLayout } from './touch-controls';
 import { TouchDrag } from '@/lib/touch-input';
 import { AirControls } from '@/lib/air/input';
 import { createAirBattle, startAirBattle, stepAir } from '@/lib/air/simulation';
-import { settleFlight, BOMBS_PER_PASS, PASS_SECONDS } from '@/lib/air/flight';
+import { settleFlight, BOMBS_PER_PASS, passSeconds } from '@/lib/air/flight';
 import type { AirBattle, TargetKind } from '@/lib/air/types';
 import type { AirScene, AirView } from '@/lib/air/scene';
 import type { AirAudio } from '@/lib/air/audio';
@@ -48,7 +48,7 @@ function snapshot(b: AirBattle) {
     // Whole percent of the pass flown; finer steps would re-render the HUD every frame.
     progress:
       b.phase === 'attack'
-        ? Math.min(100, Math.round((b.phaseTime / PASS_SECONDS) * 100))
+        ? Math.min(100, Math.round((b.phaseTime / passSeconds(b.pass)) * 100))
         : b.phase === 'approach'
           ? 0
           : 100,
@@ -288,18 +288,12 @@ export default function AirGame({
               const aim = point
                 ? { x: point.x, z: point.z, assist: touchRef.current ? 30 : 16 }
                 : null;
-              // On touch the guns open up by themselves once the sight has a target.
-              const fire =
-                sample.fire ||
-                (touchRef.current &&
-                  b.phase === 'attack' &&
-                  b.aircraft.locked !== null);
               accumulator += dt;
               while (accumulator >= 1 / 60) {
                 const events = stepAir(b, {
                   x: 0,
                   y: 0,
-                  fire,
+                  fire: sample.fire,
                   bomb: bombQueued,
                   aim,
                 });
@@ -689,7 +683,7 @@ export default function AirGame({
                 <dt>Strafe</dt>
                 <dd>
                   {touch
-                    ? 'Guns fire when the sight locks · or hold Fire'
+                    ? 'Hold Strafe to fire · release to stop'
                     : 'Hold left mouse or F'}
                 </dd>
               </div>

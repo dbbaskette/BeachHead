@@ -114,10 +114,11 @@ export function naturalSand(material: THREE.MeshStandardMaterial) {
       float damp = smoothstep(88.,118.,-vBeachPosition.z + beachNoise(vBeachPosition.xz*.05)*14.);
       diffuseColor.rgb *= mix(1.,.8,damp);
       diffuseColor.rgb *= mix(1.,.5,wet);
+      float spoilGrain=.7+.3*beachNoise(vBeachPosition.xz*1.7);
       for(int i=0;i<5;i++){
         float holeDistance=length((vBeachPosition.xz-foxholes[i].xy)*vec2(1.,1.12))/foxholes[i].z;
         float dugout=1.-smoothstep(.65,1.22,holeDistance);
-        float spoil=(1.-smoothstep(1.15,1.75,holeDistance))*(.7+.3*beachNoise(vBeachPosition.xz*1.7));
+        float spoil=(1.-smoothstep(1.15,1.75,holeDistance))*spoilGrain;
         diffuseColor.rgb*=mix(vec3(1.),vec3(.62,.52,.4),spoil);
         diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(.38,.31,.23),dugout);
       }
@@ -136,10 +137,16 @@ export function naturalSand(material: THREE.MeshStandardMaterial) {
 }
 
 export class CoastalWater {
-  private geometry = new THREE.PlaneGeometry(2400, 2400, 128, 256);
+  private geometry = new THREE.PlaneGeometry(2400, 2400, 96, 96);
   private material: THREE.ShaderMaterial;
   readonly mesh: THREE.Mesh;
   constructor(scene: THREE.Scene) {
+    // Keep more wave samples near the surf. The distant horizon needs few rows.
+    const pos = this.geometry.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const t = (pos.getY(i) + 1200) / 2400;
+      pos.setY(i, 2400 * (0.3 * t + 0.7 * t * t) - 1200);
+    }
     this.material = new THREE.ShaderMaterial({
       uniforms: THREE.UniformsUtils.merge([
         THREE.UniformsLib.fog,

@@ -130,6 +130,12 @@ void test('makeTank enables shadow casting and receiving across turret, barrel, 
   assert.equal(tank.wheelMesh.count, 12);
   assert.equal(tank.wheelMesh.castShadow, true);
   assert.equal(tank.wheelMesh.receiveShadow, true);
+  assert.equal(tank.tracks.geometry, a.trackPad());
+  assert.ok(tank.tracks.geometry.index!.count / 3 <= 48);
+  assert.ok(tank.tracks.frustumCulled);
+  assert.ok(
+    tank.tracks.boundingSphere!.containsPoint(new T.Vector3(1.69, 1.26, 2.87)),
+  );
   assert.equal(tank.tracks.castShadow, true);
   assert.equal(tank.tracks.receiveShadow, true);
   assert.equal(tank.sprockets.length, 4);

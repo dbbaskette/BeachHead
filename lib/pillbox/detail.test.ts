@@ -2,6 +2,26 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as THREE from 'three';
 import { BeachDetail } from './detail';
+import { burlapMaps, sandbagGeometry } from '../sandbag';
+
+void test('sandbags keep their footprint and filtered fabric at a low per-instance cost', () => {
+  const geo = sandbagGeometry(1.03, 0.32, 0.58);
+  geo.computeBoundingBox();
+  const size = geo.boundingBox!.getSize(new THREE.Vector3());
+  assert.ok(Math.abs(size.x - 1.03) < 0.01);
+  assert.ok(Math.abs(size.y - 0.32) < 0.02);
+  assert.ok(Math.abs(size.z - 0.58) < 0.05);
+  assert.ok(geo.index!.count / 3 <= 180);
+  const { bagMap, bagBump } = burlapMaps();
+  assert.equal(bagMap.colorSpace, THREE.SRGBColorSpace);
+  assert.equal(bagBump.colorSpace, THREE.NoColorSpace);
+  for (const map of [bagMap, bagBump]) {
+    assert.ok(map.generateMipmaps);
+    assert.equal(map.minFilter, THREE.LinearMipmapLinearFilter);
+    map.dispose();
+  }
+  geo.dispose();
+});
 
 void test('battlefield dressing releases its geometry, materials and instance buffers on stage exit', () => {
   const scene = new THREE.Scene();

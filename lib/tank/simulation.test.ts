@@ -427,3 +427,36 @@ void test('kills score by threat, hits are confirmed, the loader reports ready a
   s.stats.hits = 0;
   assert.equal(debrief(s).medal, 'Combat Infantryman Badge');
 });
+
+void test('switching to MG during reload works without resetting the cannon timer', () => {
+  const s = active();
+  advance(s, 1 / 60, { fire: true });
+  s.weapon = 'mg';
+  advance(s, 1 / 60, { fire: true });
+  assert.equal(s.stats.mgRounds, 1);
+  assert.ok(s.reload > 2.9);
+  s.weapon = 'cannon';
+  advance(s, 0.2, { fire: true });
+  assert.equal(s.stats.shots, 1);
+  advance(s, CANNON_RELOAD, { fire: true });
+  assert.equal(s.stats.shots, 2);
+});
+
+void test('the chase view uses the crosshair surface and does not snap a wide miss', () => {
+  for (const offset of [0, 3]) {
+    const s = active();
+    s.cover = [];
+    const target = s.enemies[0];
+    Object.assign(target, { x: 0, y: 1, z: -12, cooldown: 999 });
+    const origin = { x: 0, y: 5.32, z: 30 };
+    const length = Math.hypot(offset, -4.32, -42);
+    const direction = {
+      x: offset / length,
+      y: -4.32 / length,
+      z: -42 / length,
+    };
+    s.pitch = -0.09;
+    advance(s, 0.25, { fire: true, sight: { origin, direction } });
+    assert.equal(target.health <= 0, offset === 0);
+  }
+});

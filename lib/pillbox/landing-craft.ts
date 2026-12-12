@@ -59,10 +59,10 @@ export class LandingCraftRenderer {
       return m;
     };
     this.paint = new THREE.MeshStandardMaterial({
-      color: '#78817a',
+      color: '#abb6b3',
       map: map ?? null,
       roughness: 0.64,
-      metalness: 0.38,
+      metalness: 0.22,
     });
     material(this.paint);
     const dark = material(
@@ -106,7 +106,15 @@ export class LandingCraftRenderer {
       x: number,
       y: number,
       z: number,
-    ) => add(g, new RoundedBoxGeometry(w, h, d, 2, 0.06), mat, [x, y, z]);
+    ) =>
+      add(
+        g,
+        Math.min(w, h, d) < 0.14
+          ? new THREE.BoxGeometry(w, h, d)
+          : new RoundedBoxGeometry(w, h, d, 1, 0.06),
+        mat,
+        [x, y, z],
+      );
     box(body, 4.8, 0.5, 12, this.paint, 0, 0.1, 0);
     box(body, 4.2, 0.18, 10.8, dark, 0, 0.63, 0.1);
     for (const x of [-2.25, 2.25]) {
@@ -135,6 +143,28 @@ export class LandingCraftRenderer {
     add(body, new Cylinder(0.035, 0.035, 3.2, 6), dark, [1.4, 3.4, -5.2]);
     // The hinged bow ramp connects the cargo deck to the shoreline, with traction slats.
     box(ramp, 4.25, RAMP_LENGTH, 0.15, this.paint, 0, RAMP_LENGTH / 2, 0);
+    // Pressed ribs, a weathered top edge and hinge knuckles on the exposed face.
+    // The entire panel stays in the two existing articulated material batches.
+    box(ramp, 4.26, 0.14, 0.2, this.paint, 0, RAMP_LENGTH - 0.07, 0.04);
+    for (const x of [-1.85, -0.64, 0.64, 1.85]) {
+      box(
+        ramp,
+        0.13,
+        RAMP_LENGTH - 0.3,
+        0.1,
+        this.paint,
+        x,
+        RAMP_LENGTH / 2,
+        0.12,
+      );
+      add(
+        ramp,
+        new Cylinder(0.1, 0.1, 0.42, 8),
+        dark,
+        [x, 0.08, 0.12],
+        [0, 0, Math.PI / 2],
+      );
+    }
     for (let y = 0.3; y < RAMP_LENGTH; y += 0.45)
       box(ramp, 4.02, 0.06, 0.07, dark, 0, y, -0.11);
     for (const x of [-2, 2])

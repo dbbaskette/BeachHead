@@ -32,6 +32,8 @@ export type TankInput = {
   pitch: number;
   fire: boolean;
   repair: boolean;
+  /** Center ray of the last rendered view. */
+  sight?: { origin: Point; direction: Point };
 };
 export const emptyTankInput = (): TankInput => ({
   drive: 0,
@@ -128,6 +130,7 @@ export type TankState = {
   repair: number;
   weapon: 'cannon' | 'mg';
   reload: number;
+  mgCooldown: number;
   /** A cannon round is being rammed home; cleared when the breech closes. */
   loading: boolean;
   heat: number;
@@ -167,6 +170,7 @@ export function createTank(): TankState {
     repair: 0,
     weapon: 'cannon',
     reload: 0,
+    mgCooldown: 0,
     loading: false,
     heat: 0,
     recoil: 0,
@@ -332,29 +336,75 @@ export function damagePlayer(
   if (source === 'tank' && s.turretDamage === 0 && incidence <= 0.65)
     s.turretDamage = 1;
 }
-function fire(s: TankState) {
-  if (s.reload > 0 || s.repair > 0 || (s.weapon === 'mg' && s.heat >= 0.98))
+const ENEMY_HALF: Record<EnemyKind, Point> = {
+  tank: { x: 1.8, y: 1.6, z: 3 },
+  demolition: { x: 2, y: 1.8, z: 2 },
+  gun: { x: 1.5, y: 1.1, z: 1.5 },
+  rocket: { x: 0.65, y: 1.1, z: 0.65 },
+};
+
+/** Resolve third-person parallax at the surface under the crosshair.
+ * Use collision bounds without snapping to object centers. */
+function sightPoint(
+  s: TankState,
+  { origin, direction }: NonNullable<TankInput['sight']>,
+) {
+  const distance =
+    direction.y < 0 ? Math.min(600, -origin.y / direction.y) : 600;
+  const pointAt = (d: number) => ({
+    x: origin.x + direction.x * d,
+    y: origin.y + direction.y * d,
+    z: origin.z + direction.z * d,
+  });
+  const end = pointAt(distance);
+  let t = 1;
+  for (const c of s.cover) t = Math.min(t, coverHit(origin, end, c) ?? 1);
+  for (const e of s.enemies)
+    if (e.active && e.health > 0)
+      t = Math.min(t, segmentBox(origin, end, e, ENEMY_HALF[e.kind]) ?? 1);
+  return pointAt(distance * t);
+}
+
+function fire(s: TankState, sight: TankInput['sight']) {
+  const mg = s.weapon === 'mg';
+  if (s.repair > 0 || (mg ? s.mgCooldown > 0 || s.heat >= 0.98 : s.reload > 0))
     return;
-  const mg = s.weapon === 'mg',
-    p = tankMuzzle(s),
+  const p = tankMuzzle(s),
     v = mg ? 410 : 260;
+  let dx = Math.sin(s.turret) * Math.cos(s.pitch),
+    dy = Math.sin(s.pitch),
+    dz = -Math.cos(s.turret) * Math.cos(s.pitch);
+  if (sight) {
+    const point = sightPoint(s, sight);
+    const x = point.x - p.x,
+      y = point.y - p.y,
+      z = point.z - p.z;
+    // A wall between the camera and player must never reverse a shot.
+    if (x * dx + z * dz > 0) {
+      const length = Math.hypot(x, y, z);
+      dx = x / length;
+      dy = y / length;
+      dz = z / length;
+    }
+  }
   s.shells.push({
     ...p,
     id: ++s.serial,
-    vx: Math.sin(s.turret) * Math.cos(s.pitch) * v,
-    vy: Math.sin(s.pitch) * v,
-    vz: -Math.cos(s.turret) * Math.cos(s.pitch) * v,
+    vx: dx * v,
+    vy: dy * v,
+    vz: dz * v,
     age: 0,
     enemy: false,
     mg,
     damage: mg ? 12 : 95,
     source: 'player',
   });
-  s.reload = mg ? 0.095 : CANNON_RELOAD;
   if (mg) {
+    s.mgCooldown = 0.095;
     s.heat = Math.min(1, s.heat + 0.045);
     s.stats.mgRounds++;
   } else {
+    s.reload = CANNON_RELOAD;
     s.recoil = 1;
     s.stats.shots++;
     s.loading = true;
@@ -501,6 +551,7 @@ function crushProps(s: TankState) {
 function step(s: TankState, dt: number, input: TankInput) {
   s.time += dt;
   s.reload = Math.max(0, s.reload - dt);
+  s.mgCooldown = Math.max(0, s.mgCooldown - dt);
   if (s.loading && s.reload === 0) {
     s.loading = false;
     event(s, 'reloaded', tankMuzzle(s), 0.3);
@@ -558,7 +609,7 @@ function step(s: TankState, dt: number, input: TankInput) {
     s.distance += Math.abs(s.speed) * dt;
   } else s.speed *= Math.max(0, 1 - dt * 4);
   crushProps(s);
-  if (input.fire) fire(s);
+  if (input.fire) fire(s, input.sight);
   updateEnemies(s, dt);
   for (const r of s.shells) {
     const old = { x: r.x, y: r.y, z: r.z };
@@ -590,18 +641,7 @@ function step(s: TankState, dt: number, input: TankInput) {
     } else
       for (const e of s.enemies) {
         if (!e.active || e.health <= 0) continue;
-        const t = segmentBox(
-          old,
-          r,
-          e,
-          e.kind === 'tank'
-            ? { x: 1.8, y: 1.6, z: 3 }
-            : e.kind === 'demolition'
-              ? { x: 2, y: 1.8, z: 2 }
-              : e.kind === 'gun'
-                ? { x: 1.5, y: 1.1, z: 1.5 }
-                : { x: 0.65, y: 1.1, z: 0.65 },
-        );
+        const t = segmentBox(old, r, e, ENEMY_HALF[e.kind]);
         if (t !== null && t < nearest) {
           nearest = t;
           victim = e;
