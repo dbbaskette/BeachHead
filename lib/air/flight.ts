@@ -4,7 +4,10 @@ export const SPEED = 65;
 export const CORRIDOR = 220;
 export const MIN_ALTITUDE = 34;
 export const MAX_ALTITUDE = 140;
-export const PASS_SECONDS = 40;
+// Extend only the first run so the other passes and turn positions stay put.
+export const APPROACH_SECONDS = 4;
+export const passSeconds = (pass: number) => (pass === 0 ? 44 : 40);
+const START_Z = (APPROACH_SECONDS + passSeconds(0)) * SPEED - 1300;
 export const CRUISE_ALTITUDE = 72;
 export const BOMBS_PER_PASS = 4;
 /** A pointed aim slides the aircraft only this far off the route, by this share of the aim. */
@@ -57,7 +60,7 @@ export function hardpoint(f: Aircraft, local: Vec3): Vec3 {
 }
 export function createAircraft(): Aircraft {
   return {
-    position: { x: CENTERS[0], y: CRUISE_ALTITUDE, z: 1690 },
+    position: { x: CENTERS[0], y: CRUISE_ALTITUDE, z: START_Z },
     velocity: { x: 0, y: 0, z: -SPEED },
     heading: 0,
     pitch: 0,

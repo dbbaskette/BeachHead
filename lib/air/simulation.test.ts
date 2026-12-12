@@ -15,6 +15,8 @@ import {
 } from './weapons';
 import {
   BOMBS_PER_PASS,
+  SPEED,
+  AIM_NEAR,
   CORRIDOR,
   CRUISE_ALTITUDE,
   GUNS,
@@ -156,6 +158,7 @@ void test('flak commits its endpoint, allows evasion, and destroyed batteries st
   const b = startAirBattle();
   b.phase = 'attack';
   b.time = 9;
+  const startZ = b.aircraft.position.z;
   const t = makeTarget('flak', 'f', -170, 1500);
   t.nextFire = 0;
   b.targets = [t];
@@ -167,7 +170,7 @@ void test('flak commits its endpoint, allows evasion, and destroyed batteries st
   assert.deepEqual(point, {
     x: -170,
     y: CRUISE_ALTITUDE,
-    z: 1690 - 65 / 60 - 65 * 2.35,
+    z: startZ - SPEED / 60 - SPEED * 2.35,
   });
   assert.equal(b.health, 100);
   assert.equal(b.flak.length, 0);
@@ -345,4 +348,28 @@ void test('the bomb sight locks inside its ring, streaks pay more, and each pass
   assert.equal(pass.phase === 'turn', false);
   assert.equal(pass.bombs, BOMBS_PER_PASS);
   assert.ok(rearmed);
+});
+
+void test('first run leaves time to line up the nearest boat and a lock alone never fires', () => {
+  const b = startAirBattle();
+  const boat = b.targets
+    .filter((t) => t.kind === 'craft')
+    .sort((a, b) => b.position.z - a.position.z)[0];
+  const start = b.aircraft.position.z;
+  for (let i = 0; i < 300 && b.phase === 'approach'; i++) stepAir(b);
+  assert.equal(b.phase, 'attack');
+  assert.ok(start > 1690);
+  assert.ok((b.aircraft.position.z - boat.position.z - AIM_NEAR) / SPEED >= 6);
+  const input = {
+    ...NEUTRAL,
+    aim: { x: boat.position.x, z: boat.position.z, assist: 30 },
+  };
+  for (let i = 0; i < 60; i++) stepAir(b, input);
+  assert.equal(b.aircraft.locked, boat.id);
+  assert.equal(b.shots, 0);
+  stepAir(b, { ...input, fire: true });
+  assert.ok(b.shots > 0);
+  const shots = b.shots;
+  for (let i = 0; i < 60; i++) stepAir(b, input);
+  assert.equal(b.shots, shots);
 });

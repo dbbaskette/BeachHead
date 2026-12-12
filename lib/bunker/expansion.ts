@@ -28,7 +28,7 @@ export function addExpansion(
           w,
           h,
           d,
-          3,
+          1,
           Math.min(0.025, w / 6, h / 6, d / 6),
         ),
       ),

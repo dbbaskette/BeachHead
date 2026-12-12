@@ -37,7 +37,7 @@ export function addBunkerArchitecture(
   ) =>
     mesh(
       worldUV(
-        new RoundedBoxGeometry(w, h, d, 3, Math.min(0.06, w / 6, h / 6, d / 6)),
+        new RoundedBoxGeometry(w, h, d, 2, Math.min(0.06, w / 6, h / 6, d / 6)),
       ),
       mat,
       x,

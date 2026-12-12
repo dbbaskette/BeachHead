@@ -1,3 +1,4 @@
+import { surfaceTexture } from '../surface-texture';
 import * as T from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -918,11 +919,8 @@ export class BunkerScene {
       }
     }
     const make = (data: Uint8Array, srgb: boolean) => {
-      const tex = new T.DataTexture(data, size, size, T.RGBAFormat);
-      tex.wrapS = tex.wrapT = T.RepeatWrapping;
+      const tex = surfaceTexture(data, size, srgb);
       tex.anisotropy = 4;
-      if (srgb) tex.colorSpace = T.SRGBColorSpace;
-      tex.needsUpdate = true;
       this.resources.add(tex);
       return tex;
     };
@@ -966,7 +964,7 @@ export class BunkerScene {
           w,
           h,
           d,
-          2,
+          1,
           Math.min(0.035, w / 8, h / 8, d / 8),
         ),
       ),

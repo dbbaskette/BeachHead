@@ -614,9 +614,28 @@ export function makeCoast(a: AirArt) {
   grass.instanceMatrix.needsUpdate = true;
   if (grass.instanceColor) grass.instanceColor.needsUpdate = true;
   root.add(rocks, grass, obstacles);
-  const trunks = new THREE.InstancedMesh(a.cylinder, a.wood, 280);
+  // Four overlapping lobes already define each silhouette. Shade their
+  // undersides in the mesh so they read as foliage even without shadows.
+  const crown = a.geo(new THREE.IcosahedronGeometry(1, 0));
+  const vertices = crown.attributes.position;
+  const colors = new THREE.BufferAttribute(
+    new Float32Array(vertices.count * 3),
+    3,
+  );
+  for (let i = 0; i < vertices.count; i++) {
+    const light = 0.77 + vertices.getY(i) * 0.38;
+    colors.setXYZ(i, light, light, light * 0.92);
+  }
+  crown.setAttribute('color', colors);
+  const trunks = new THREE.InstancedMesh(
+    a.geo(new THREE.CylinderGeometry(0.55, 1, 1, 6, 1, true)),
+    a.wood,
+    280,
+  );
   const foliage = a.mat('#4a5735', 0.97);
-  const crowns = new THREE.InstancedMesh(stone, foliage, 1120);
+  foliage.vertexColors = true;
+  const crowns = new THREE.InstancedMesh(crown, foliage, 1120);
+  crowns.name = 'coastal-canopies';
   for (let i = 0; i < 280; i++) {
     const cluster = Math.floor(i / 14),
       cx = 420 + (cluster % 4) * 240,
@@ -645,7 +664,7 @@ export function makeCoast(a: AirArt) {
         height * (0.22 + random() * 0.2),
         height * (0.2 + random() * 0.16),
       );
-      object.rotation.set(random(), random() * 6.28, random());
+      object.rotation.set(random() * 0.35, random() * 6.28, random() * 0.35);
       object.updateMatrix();
       crowns.setMatrixAt(i * 4 + lobe, object.matrix);
       crowns.setColorAt(

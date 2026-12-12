@@ -1,3 +1,4 @@
+import { surfaceTexture } from '../surface-texture';
 import * as T from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { AirArt } from '../air/art';
@@ -142,11 +143,8 @@ function createTilePbrTextures(addTex: (t: T.Texture) => void) {
     }
   }
   const make = (data: Uint8Array, srgb: boolean) => {
-    const t = new T.DataTexture(data, size, size, T.RGBAFormat);
-    t.wrapS = t.wrapT = T.RepeatWrapping;
+    const t = surfaceTexture(data, size, srgb);
     t.anisotropy = 4;
-    if (srgb) t.colorSpace = T.SRGBColorSpace;
-    t.needsUpdate = true;
     addTex(t);
     return t;
   };
@@ -222,11 +220,8 @@ function createArmorPbrTextures(addTex: (t: T.Texture) => void) {
     }
   }
   const make = (data: Uint8Array, srgb: boolean) => {
-    const t = new T.DataTexture(data, size, size, T.RGBAFormat);
-    t.wrapS = t.wrapT = T.RepeatWrapping;
+    const t = surfaceTexture(data, size, srgb);
     t.anisotropy = 4;
-    if (srgb) t.colorSpace = T.SRGBColorSpace;
-    t.needsUpdate = true;
     addTex(t);
     return t;
   };
@@ -429,6 +424,23 @@ export function makePropGeometry(
 }
 
 export class TankArt extends AirArt {
+  private tread?: T.BufferGeometry;
+  // One stamped pad with raised chevrons. Share it across all animated tracks.
+  trackPad() {
+    if (!this.tread) {
+      const parts = [new T.BoxGeometry(1, 0.8, 0.92)];
+      for (const side of [-1, 1]) {
+        parts.push(
+          new T.BoxGeometry(0.52, 0.22, 0.16)
+            .rotateY(side * 0.38)
+            .translate(side * 0.23, 0.45, 0),
+        );
+      }
+      this.tread = this.geo(mergeGeometries(parts, false)!);
+      for (const part of parts) part.dispose();
+    }
+    return this.tread;
+  }
   rounded = this.geo(new RoundedBoxGeometry(1, 1, 1, 2, 0.08));
   round = this.geo(new T.SphereGeometry(1, 24, 16));
   /** Low-polygon mass for foliage that is only ever seen as a clump. */
@@ -719,6 +731,21 @@ export function makeTank(a: TankArt, enemy = false) {
       a.block(body, a.pale, [side * 1.24, 1.02, 2.53], [0.1, 0.1, 0.04]);
     }
     a.soft(body, a.wood, [0, 1.98, 2.25], [1.9, 0.26, 0.45]);
+    // Strapped stowage, buckles and a slatted rear grille in the existing batches.
+    for (const side of [-1, 1]) {
+      a.block(body, a.dark, [side * 0.57, 1.98, 2.25], [0.09, 0.28, 0.47]);
+      a.block(body, a.pale, [side * 0.57, 1.97, 2.49], [0.105, 0.06, 0.02]);
+    }
+    for (const side of [-1, 1]) {
+      a.block(body, a.dark, [side * 0.57, 1.38, 2.52], [0.44, 0.34, 0.04]);
+      for (let i = 0; i < 4; i++)
+        a.block(
+          body,
+          paint,
+          [side * 0.57, 1.25 + i * 0.085, 2.56],
+          [0.4, 0.038, 0.09],
+        ).rotation.x = 0.3;
+    }
     a.soft(body, a.dark, [0, 0.86, 2.58], [1.5, 0.14, 0.16]);
     // Spare bogie wheel and track links on the glacis.
     const spare = a.mesh(
@@ -949,14 +976,15 @@ export function makeTank(a: TankArt, enemy = false) {
   // Keep barrel and turret independent from the static hull.
   root.add(body, turret);
   const tracks = new T.InstancedMesh(
-    a.rounded,
+    a.trackPad(),
     a.cachedMat('#3b3d37', 0.62),
     88,
   );
   tracks.castShadow = true;
   tracks.receiveShadow = true;
   tracks.instanceMatrix.setUsage(T.DynamicDrawUsage);
-  tracks.frustumCulled = false;
+  // Covers the complete animated loop, including the ends and the pad corners.
+  tracks.boundingSphere = new T.Sphere(new T.Vector3(0, 0.62, 0), 3.5);
   root.add(tracks);
   return { root, turret, barrel, wheelMesh, sprockets, tracks };
 }

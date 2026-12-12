@@ -1,12 +1,11 @@
 import * as THREE from 'three';
-import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { surfaceTexture } from '../surface-texture';
+import { sandbagGeometry, burlapMaps } from '../sandbag';
 import { FOXHOLES } from './foxholes';
 import { beachHeight } from './terrain';
 
 function createFoxholeTextures() {
   const size = 128;
-  const bagColor = new Uint8Array(size * size * 4);
-  const bagBump = new Uint8Array(size * size * 4);
   const woodColor = new Uint8Array(size * size * 4);
   const woodBump = new Uint8Array(size * size * 4);
   let seed = 194406;
@@ -17,21 +16,6 @@ function createFoxholeTextures() {
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
       const idx = (y * size + x) * 4;
-      const weave =
-        ((x + (y & 1)) & 1 ? 15 : -15) + ((y + (x & 1)) & 1 ? 10 : -10);
-      const bNoise = (rand() - 0.5) * 24;
-      const bv = Math.max(125, Math.min(250, Math.round(200 + weave + bNoise)));
-      bagColor[idx] = bv;
-      bagColor[idx + 1] = Math.round(bv * 0.94);
-      bagColor[idx + 2] = Math.round(bv * 0.78);
-      bagColor[idx + 3] = 255;
-      const bb = Math.max(
-        0,
-        Math.min(255, Math.round(128 + weave * 3 + bNoise)),
-      );
-      bagBump[idx] = bagBump[idx + 1] = bagBump[idx + 2] = bb;
-      bagBump[idx + 3] = 255;
-
       const grain =
         Math.sin(x * 0.55 + Math.sin(y * 0.11) * 3.5) * 18 +
         Math.sin(y * 0.08 + x * 0.9) * 8 +
@@ -46,27 +30,18 @@ function createFoxholeTextures() {
       woodBump[idx + 3] = 255;
     }
   }
-  const make = (data: Uint8Array, srgb: boolean, rx: number, ry: number) => {
-    const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
-    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat.set(rx, ry);
-    if (srgb) tex.colorSpace = THREE.SRGBColorSpace;
-    tex.needsUpdate = true;
-    return tex;
-  };
-  return {
-    bagMap: make(bagColor, true, 2, 2),
-    bagBump: make(bagBump, false, 2, 2),
-    woodMap: make(woodColor, true, 1, 2),
-    woodBump: make(woodBump, false, 1, 2),
-  };
+  const woodMap = surfaceTexture(woodColor, size, true);
+  const woodBumpMap = surfaceTexture(woodBump, size);
+  woodMap.repeat.set(1, 2);
+  woodBumpMap.repeat.set(1, 2);
+  return { ...burlapMaps(), woodMap, woodBump: woodBumpMap };
 }
 
 /** Sandbag lips and timber revetments sit around actual depressions in the beach mesh. */
 export class FoxholeDetail {
   private root = new THREE.Group();
   private textures: THREE.Texture[];
-  private bagGeometry = new RoundedBoxGeometry(1.03, 0.32, 0.58, 3, 0.12);
+  private bagGeometry = sandbagGeometry(1.03, 0.32, 0.58);
   private boardGeometry = new THREE.BoxGeometry(0.25, 1.65, 0.12);
   private bagMaterial: THREE.MeshStandardMaterial;
   private boardMaterial: THREE.MeshStandardMaterial;

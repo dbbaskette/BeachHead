@@ -48,13 +48,7 @@ import {
 import { settings, useSettings } from '@/lib/settings';
 import { shallowEqual } from '@/lib/hud-utils';
 import { TOUCH_LAYOUT_QUERY } from '@/lib/touch-input';
-import {
-  CUE_SLOTS,
-  CUE_STRIDE,
-  PIP_SLOTS,
-  PIP_STRIDE,
-  type FlakScene,
-} from '@/lib/flak/scene';
+import { CUE_SLOTS, CUE_STRIDE, type FlakScene } from '@/lib/flak/scene';
 
 const BEST_KEY = 'beach-head:flak-best';
 const CUE_NAMES = [
@@ -66,7 +60,6 @@ const CUE_NAMES = [
   'raider',
   'diver',
 ];
-const PIP_NAMES = ['plane', 'bomb', 'diver'];
 const TARGET_NAMES = {
   bomber: 'Bomber down',
   transport: 'Transport down',
@@ -134,7 +127,6 @@ export default function FlakGame({
     reticle = useRef<HTMLDivElement>(null),
     marker = useRef<HTMLSpanElement>(null),
     vignette = useRef<HTMLDivElement>(null),
-    pipEls = useRef<(HTMLElement | null)[]>([]),
     cueEls = useRef<(HTMLElement | null)[]>([]),
     battle = useRef(createFlak()),
     scene = useRef<FlakScene | null>(null),
@@ -523,17 +515,6 @@ export default function FlakGame({
     const paintSight = (s: FlakState) => {
       const sight = scene.current?.sight;
       if (!sight) return;
-      for (let i = 0; i < PIP_SLOTS; i++) {
-        const el = pipEls.current[i];
-        if (!el) continue;
-        const o = i * PIP_STRIDE,
-          state = String(sight.pips[o + 2]);
-        if (el.dataset.s !== state) el.dataset.s = state;
-        if (state === '0') continue;
-        el.style.transform = `translate3d(${sight.pips[o].toFixed(1)}px,${sight.pips[o + 1].toFixed(1)}px,0)`;
-        const kind = PIP_NAMES[sight.pips[o + 3]];
-        if (el.dataset.k !== kind) el.dataset.k = kind;
-      }
       for (let i = 0; i < CUE_SLOTS; i++) {
         const el = cueEls.current[i];
         if (!el) continue;
@@ -547,8 +528,6 @@ export default function FlakGame({
       }
       const r = reticle.current;
       if (r) {
-        const on = sight.onTarget && s.status === 'playing' ? '1' : '0';
-        if (r.dataset.on !== on) r.dataset.on = on;
         const loading = s.reload > 0 ? '1' : '0';
         if (r.dataset.loading !== loading) r.dataset.loading = loading;
         if (s.reload > 0)
@@ -821,20 +800,9 @@ export default function FlakGame({
             }}
           />
         ))}
-        {Array.from({ length: PIP_SLOTS }, (_, i) => (
-          <i
-            key={`pip-${i}`}
-            className="flak-pip"
-            data-s="0"
-            ref={(el) => {
-              pipEls.current[i] = el;
-            }}
-          />
-        ))}
         <div
           ref={reticle}
           className={`flak-reticle ${zoom ? 'zoom' : ''}`}
-          data-on="0"
           data-loading="0"
         >
           <b />
@@ -1057,9 +1025,8 @@ export default function FlakGame({
               <>
                 <div className="flak-briefing">
                   <span>
-                    <b>Aim at the gold mark</b>Shells take time to arrive. Lay
-                    the sight on the mark ahead of each aircraft; it turns red
-                    when you are on.
+                    <b>Track by eye</b>Watch the aircraft as they cross the sky.
+                    The sight flashes when you score a hit.
                   </span>
                   <span>
                     <b>Watch the edges</b>Arrows point to threats outside your

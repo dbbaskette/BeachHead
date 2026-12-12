@@ -47,7 +47,7 @@ export function addMissionProps(
     material: T.Material,
   ) {
     const mesh = new T.Mesh(
-      new RoundedBoxGeometry(w, h, d, 2, Math.min(0.025, w / 8, h / 8, d / 8)),
+      new RoundedBoxGeometry(w, h, d, 1, Math.min(0.025, w / 8, h / 8, d / 8)),
       material,
     );
     worldUV(mesh.geometry);

@@ -138,6 +138,8 @@ export class TankScene {
   private portrait = false;
   /** Screen height fraction where the gun line meets the view; the HUD reticle follows it. */
   aimY = 0.5;
+  // The portrait view offset moves the optical axis up to the HUD reticle.
+  readonly sight = { origin: new T.Vector3(), direction: new T.Vector3() };
   private glintData = new Float32Array(GLINTS * 5);
   private last = 0;
   private visualTime = 0;
@@ -1715,6 +1717,8 @@ export class TankScene {
         this.kick * 1.5 * still,
       muzzle.z - cosT * 100 + sinT * Math.sin(s.time * 41) * wobble * 0.5,
     );
+    this.sight.origin.copy(this.camera.position);
+    this.camera.getWorldDirection(this.sight.direction);
     const targetFov =
       (zoom ? (tall ? 38 : 30) : tall ? 74 : 60) + this.kick * 2.6 * still;
     if (Math.abs(this.camera.fov - targetFov) > 0.01) {

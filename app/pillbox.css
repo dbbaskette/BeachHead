@@ -779,11 +779,41 @@
   top: calc(var(--station-top, 56px) + 44px);
 }
 .touch-layout .pbx-banner strong {
-  font-size: clamp(30px, 8vw, 46px);
+  font-size: clamp(26px, 7vw, 40px);
 }
 .touch-layout .pbx-banner span {
   font-size: 11px;
   white-space: normal;
+}
+@media (orientation: landscape) and (max-height: 500px) {
+  .touch-layout .pbx-banner {
+    top: calc(var(--station-top, 46px) + 6px);
+    flex-direction: row;
+    align-items: center;
+    gap: 10px;
+    max-width: calc(100% - 32px);
+    padding: 6px 12px;
+    background: #0d1919db;
+    border-inline-start: 3px solid var(--pbx-amber);
+    border-radius: 3px;
+  }
+  .touch-layout .pbx-banner strong {
+    font:
+      700 12px/1.2 system-ui,
+      sans-serif;
+    letter-spacing: 0.7px;
+    text-transform: uppercase;
+    white-space: nowrap;
+    color: var(--pbx-amber);
+  }
+  .touch-layout .pbx-banner span {
+    font-size: 12px;
+    line-height: 1.3;
+    letter-spacing: 0.2px;
+    padding: 0;
+    background: none;
+    border: none;
+  }
 }
 .touch-layout .pbx-wave-stats {
   margin: 10px 0;

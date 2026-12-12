@@ -18,7 +18,7 @@
   cursor: none;
 }
 
-/* ---- Sight overlay: reticle, lead marks, edge cues ---------------------- */
+/* ---- Sight overlay: reticle, hit feedback, edge cues ---------------------- */
 .flak-sight {
   position: absolute;
   inset: 0;
@@ -77,22 +77,6 @@
     background 0.08s linear,
     box-shadow 0.08s linear;
 }
-.flak-game .flak-reticle[data-on='1'] b {
-  background: var(--flak-hot);
-  box-shadow:
-    0 0 0 3px #ff6a4540,
-    0 0 14px var(--flak-hot);
-}
-.flak-game .flak-reticle[data-on='1']::before {
-  box-shadow:
-    -13px 0 0 var(--flak-hot),
-    13px 0 0 var(--flak-hot);
-}
-.flak-game .flak-reticle[data-on='1']::after {
-  box-shadow:
-    0 -13px 0 var(--flak-hot),
-    0 13px 0 var(--flak-hot);
-}
 .flak-game .flak-reticle[data-loading='1']::before,
 .flak-game .flak-reticle[data-loading='1']::after {
   opacity: 0.35;
@@ -145,7 +129,6 @@
   -webkit-mask: radial-gradient(circle, transparent 28px, #000 29px);
   mask: radial-gradient(circle, transparent 28px, #000 29px);
 }
-.flak-pip,
 .flak-cue {
   position: absolute;
   left: 0;
@@ -154,60 +137,8 @@
   height: 0;
   will-change: transform;
 }
-.flak-pip[data-s='0'],
 .flak-cue[data-s='0'] {
   display: none;
-}
-.flak-pip::before {
-  content: '';
-  position: absolute;
-  width: 13px;
-  height: 13px;
-  border: 2px solid var(--flak-gold);
-  transform: translate(-50%, -50%) rotate(45deg);
-  box-shadow:
-    0 0 0 1px #0009,
-    inset 0 0 0 1px #0007;
-}
-.flak-pip::after {
-  content: '';
-  position: absolute;
-  width: 3px;
-  height: 3px;
-  border-radius: 50%;
-  background: var(--flak-gold);
-  transform: translate(-50%, -50%);
-  box-shadow: 0 0 0 1px #0009;
-}
-.flak-pip[data-s='2']::before {
-  border-color: var(--flak-hot);
-  background: #ff6a4533;
-  transform: translate(-50%, -50%) rotate(45deg) scale(1.25);
-  box-shadow:
-    0 0 0 1px #0009,
-    0 0 12px #ff6a45;
-}
-.flak-pip[data-s='2']::after {
-  background: #fff;
-}
-.flak-pip[data-k='bomb']::before {
-  border-color: var(--flak-danger);
-  border-radius: 50%;
-  width: 18px;
-  height: 18px;
-  animation: flak-pulse 0.5s ease-in-out infinite alternate;
-}
-.flak-pip[data-k='bomb']::after {
-  background: var(--flak-danger);
-}
-.flak-pip[data-k='diver']::before {
-  border-color: var(--flak-danger);
-  width: 17px;
-  height: 17px;
-  animation: flak-pulse 0.3s ease-in-out infinite alternate;
-}
-.flak-pip[data-k='diver']::after {
-  background: var(--flak-danger);
 }
 .flak-cue::before {
   content: '';
@@ -695,8 +626,6 @@
   .flak-banner,
   .flak-feed li,
   .flak-alarm,
-  .flak-pip[data-k='bomb']::before,
-  .flak-pip[data-k='diver']::before,
   .flak-cue[data-k='bomb']::before,
   .flak-cue[data-k='diver']::before {
     animation: none;

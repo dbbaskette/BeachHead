@@ -3,7 +3,7 @@ import { CoastalAtmosphere } from './atmosphere';
 import { bakeCoastalEnvironment, COASTAL_SUN } from './daylight';
 import * as THREE from 'three';
 import { makeShip, makePlayerDeck, makeIsland, aimPlayerDeck } from './models';
-import { createNavalMaterials } from './materials';
+import { createNavalMaterials, createCanopyTexture } from './materials';
 import { enableWaterReflection, makeOcean, makeSky } from './ocean';
 import { NavalEffects } from './effects';
 import { ShipDamageVisuals } from './ship-damage';
@@ -21,6 +21,7 @@ export class NavalScene {
   private atmosphere = new CoastalAtmosphere(this.scene, 'naval');
   private sky = makeSky();
   private materials = createNavalMaterials();
+  private canopy = createCanopyTexture();
   private touch = window.matchMedia(TOUCH_LAYOUT_QUERY);
   private ocean = makeOcean({
     reflection: 'planar',
@@ -137,9 +138,9 @@ export class NavalScene {
       });
     }
     this.scene.add(
-      makeIsland(-1700, -2700, 1300, 350, 3),
-      makeIsland(1900, -3400, 1700, 470, 9),
-      makeIsland(50, -5100, 2000, 320, 5),
+      makeIsland(-1700, -2700, 1300, 350, 3, this.canopy),
+      makeIsland(1900, -3400, 1700, 470, 9, this.canopy),
+      makeIsland(50, -5100, 2000, 320, 5, this.canopy),
     );
     this.reticle = new THREE.Mesh(
       new THREE.RingGeometry(13, 14.2, 48),
@@ -476,6 +477,7 @@ export class NavalScene {
     geometries.forEach((g) => g.dispose());
     materials.forEach((m) => m.dispose());
     this.materials.dispose();
+    this.canopy.dispose();
     this.shellGeo.dispose();
     this.shellMaterial.dispose();
     this.enemyMaterial.dispose();

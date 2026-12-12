@@ -1,7 +1,8 @@
 import {
   createAircraft,
   fly,
-  PASS_SECONDS,
+  APPROACH_SECONDS,
+  passSeconds,
   SPEED,
   CENTERS,
   CRUISE_ALTITUDE,
@@ -208,11 +209,11 @@ export function stepAir(
       'Aircraft lost. Slide away from the red burst markers, or strafe the shore batteries before they find your range.';
     return events;
   }
-  if (b.phase === 'approach' && b.phaseTime >= 6) {
+  if (b.phase === 'approach' && b.phaseTime >= APPROACH_SECONDS) {
     b.phase = 'attack';
     b.phaseTime = 0;
     events.push({ type: 'phase' });
-  } else if (b.phase === 'attack' && b.phaseTime >= PASS_SECONDS) {
+  } else if (b.phase === 'attack' && b.phaseTime >= passSeconds(b.pass)) {
     b.phase = b.pass < 2 ? 'turn' : 'exit';
     b.phaseTime = 0;
     b.turnFrom = { ...b.aircraft.position };

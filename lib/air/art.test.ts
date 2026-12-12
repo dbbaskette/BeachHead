@@ -15,6 +15,14 @@ void test('refined coastline stays on the ballistic terrain and owns all renderi
     return texture;
   };
   const coast = makeCoast(art);
+  const crowns = coast.getObjectByName('coastal-canopies');
+  assert.ok(crowns instanceof THREE.InstancedMesh);
+  assert.equal(crowns.count, 1120);
+  assert.ok(crowns.geometry.attributes.position.count / 3 <= 24);
+  assert.equal(
+    crowns.geometry.attributes.color.count,
+    crowns.geometry.attributes.position.count,
+  );
   const terrain = coast.children[0] as THREE.Mesh;
   const vertices = terrain.geometry.attributes.position;
   for (let i = 0; i < vertices.count; i++) {

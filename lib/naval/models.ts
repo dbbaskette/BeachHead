@@ -440,6 +440,30 @@ export function makePlayerDeck(m: NavalMaterials) {
     }
   bolts.castShadow = true;
   turretGroup.add(bolts);
+  // Recessed roof vents, hatch hinges and grab rails share the existing batches.
+  for (const side of [-1, 1]) {
+    const x = side * 2.9;
+    box(turretGroup, [1.35, 0.07, 2.6], [x, 4.44, 0.8], m.dark);
+    for (let i = 0; i < 8; i++)
+      box(
+        turretGroup,
+        [1.22, 0.065, 0.17],
+        [x, 4.51, -0.26 + i * 0.3],
+        m.steel,
+      ).rotation.x = 0.35;
+    for (const z of [0.25, 1.75])
+      cylinder(
+        turretGroup,
+        0.06,
+        0.28,
+        [side * 1.18, 4.54, z],
+        m.steel,
+        0.06,
+        8,
+      );
+    box(turretGroup, [0.12, 0.1, 1.62], [side * 1.18, 4.69, 1], m.steel);
+    box(turretGroup, [0.32, 0.15, 0.24], [side * 0.55, 4.58, 2.2], m.gunmetal);
+  }
   hatch(turretGroup, 0, 4.45, 1, m);
   bake(turretGroup);
   const guns = new THREE.Group();
@@ -517,6 +541,7 @@ export function makeIsland(
   radius: number,
   height: number,
   seed: number,
+  canopy: THREE.Texture | null = null,
 ) {
   const group = new THREE.Group();
   group.position.set(x, 0, z);
@@ -590,9 +615,17 @@ export function makeIsland(
     colors[o + 2] = c.b;
   }
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  const uv = geo.attributes.uv;
+  for (let i = 0; i < p.count; i++) {
+    uv.setXY(i, p.getX(i) / 460, (p.getZ(i) + p.getY(i) * 0.55) / 460);
+  }
   const terrain = new THREE.Mesh(
     geo,
-    new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.97 }),
+    new THREE.MeshStandardMaterial({
+      map: canopy,
+      vertexColors: true,
+      roughness: 0.97,
+    }),
   );
   terrain.name = 'island-terrain';
   terrain.receiveShadow = false;
@@ -604,7 +637,7 @@ export function makeIsland(
     roughness: 0.96,
   });
   const trees = new THREE.InstancedMesh(
-    new THREE.ConeGeometry(3, 12, 5),
+    new THREE.ConeGeometry(6, 15, 5, 1, true),
     treeMat,
     550,
   );
@@ -612,6 +645,9 @@ export function makeIsland(
   const tint = new THREE.Color();
   let rng = seed * 941 + 1;
   let placed = 0;
+  // Scatter in groves along contours instead of isolated, evenly spaced spikes.
+  let groveX = 0,
+    groveZ = 0;
   for (let i = 0; i < 550; i++) {
     rng = (rng * 1664525 + 1013904223) >>> 0;
     const a = (rng / 4294967296) * Math.PI * 2;
@@ -619,21 +655,27 @@ export function makeIsland(
     const r = radius * (0.23 + (rng / 4294967296) * 0.52);
     rng = (rng * 1664525 + 1013904223) >>> 0;
     const u = rng / 4294967296;
-    const px = Math.cos(a) * r,
-      pz = Math.sin(a) * r,
+    if (i % 10 === 0) {
+      groveX = Math.cos(a) * r;
+      groveZ = Math.sin(a) * r;
+    }
+    const px = groveX + Math.cos(a) * 60 * u,
+      pz = groveZ + Math.sin(a) * 42 * u,
       h = heightAt(px, pz);
     const dx = (heightAt(px + 3, pz) - heightAt(px - 3, pz)) / 6;
     const dz = (heightAt(px, pz + 3) - heightAt(px, pz - 3)) / 6;
     if (h < 2.2 || Math.hypot(dx, dz) > 0.55) continue;
-    o.position.set(px, h + 5, pz);
-    o.scale.set(1.1, 1 + (i % 5) * 0.2, 1.1);
+    const scale = 0.9 + ((i * 7) % 13) * 0.065;
+    o.position.set(px, h + 4 * scale, pz);
+    o.scale.setScalar(scale);
     o.rotation.y = a;
     o.updateMatrix();
     trees.setMatrixAt(placed, o.matrix);
     tint.setHSL(
       0.24 + u * 0.08,
       0.22 + ((i * 7) % 11) * 0.015,
-      0.2 + ((i * 13) % 10) * 0.014,
+      0.17 + ((i * 13) % 10) * 0.012,
+      THREE.SRGBColorSpace,
     );
     trees.setColorAt(placed, tint);
     placed++;

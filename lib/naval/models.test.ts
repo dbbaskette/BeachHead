@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as THREE from 'three';
-import type { NavalMaterials } from './materials';
+import { createCanopyTexture, type NavalMaterials } from './materials';
 import { makeIsland, makePlayerDeck, makeShip } from './models';
 
 function createMockNavalMaterials(): NavalMaterials {
@@ -114,9 +114,12 @@ void test('makePlayerDeck instances 45 turret bolts, bakes guns cleanly, and bat
 });
 
 void test('makeIsland builds 64x64 vertex-colored terrain with normalized normals', () => {
-  const island = makeIsland(0, -1200, 320, 95, 3);
+  const canopy = createCanopyTexture();
+  const island = makeIsland(0, -1200, 320, 95, 3, canopy);
   const terrain = island.getObjectByName('island-terrain');
   assert.ok(terrain instanceof THREE.Mesh);
+  assert.equal(terrain.material.map, canopy);
+  assert.ok(canopy.generateMipmaps);
 
   const pos = terrain.geometry.getAttribute('position');
   const normal = terrain.geometry.getAttribute('normal');
@@ -142,5 +145,6 @@ void test('makeIsland builds 64x64 vertex-colored terrain with normalized normal
       mats.forEach((m) => m.dispose());
     }
   });
+  canopy.dispose();
   disposeObjectResources(island);
 });

@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { sandbagGeometry, burlapMaps } from '../sandbag';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
   FlakArt,
@@ -18,7 +19,6 @@ import {
   aimDirection,
   eyePosition,
   groundHeight,
-  leadPoint,
   BATTERY,
   PLANE_SCALE,
   POOL,
@@ -34,18 +34,11 @@ import {
 export const flakCoastHeight = groundHeight;
 const FLAK_UP = new T.Vector3(0, 1, 0);
 
-/** Screen-space gunnery aids, rewritten every frame for the DOM overlay. */
-export const PIP_SLOTS = 8;
 export const CUE_SLOTS = 12;
-/** Values per lead mark: x, y (CSS px), state (0 hidden, 1 shown, 2 on target), kind (0 aircraft, 1 bomb, 2 diving fighter). */
-export const PIP_STRIDE = 4;
 /** Values per edge cue: x, y (CSS px), angle (rad), kind (0 bomber, 1 transport, 2 fighter, 3 bomb, 4 paratrooper, 5 landed troops, 6 diving fighter), shown. */
 export const CUE_STRIDE = 5;
 export type FlakSight = {
-  pips: Float32Array;
   cues: Float32Array;
-  /** True while the sight is laid on a firing solution. */
-  onTarget: boolean;
 };
 const CUE_KIND = { bomber: 0, transport: 1, fighter: 2 } as const;
 
@@ -159,14 +152,11 @@ export class FlakScene {
   private point = new T.Vector3();
   private eye: Vec = { x: 0, y: 0, z: 0 };
   private dir: Vec = { x: 0, y: 0, z: 0 };
-  private lead: Vec = { x: 0, y: 0, z: 0 };
   private width = 1;
   private height = 1;
   private touch: boolean;
   readonly sight: FlakSight = {
-    pips: new Float32Array(PIP_SLOTS * PIP_STRIDE),
     cues: new Float32Array(CUE_SLOTS * CUE_STRIDE),
-    onTarget: false,
   };
   onResize?: () => void;
   private planes: PlaneSlot[] = (
@@ -464,71 +454,14 @@ export class FlakScene {
       a.block(root, a.dark, [x, 4, 18.45], [1.2, 0.65, 0.02]);
     }
     // Layered canvas sandbags, with woven burlap bump and flattened seams.
-    const burlapSize = 128;
-    const burlapColor = new Uint8Array(burlapSize * burlapSize * 4);
-    const burlapBump = new Uint8Array(burlapSize * burlapSize * 4);
-    let bagSeed = 7717;
-    for (let y = 0; y < burlapSize; y++) {
-      for (let x = 0; x < burlapSize; x++) {
-        bagSeed = (Math.imul(bagSeed, 1664525) + 1013904223) >>> 0;
-        const weave =
-          ((x + (y & 1)) & 1 ? 14 : -14) + ((y + (x & 1)) & 1 ? 10 : -10);
-        const grain = ((bagSeed >>> 24) - 128) * 0.18;
-        const v = Math.max(120, Math.min(250, Math.round(196 + weave + grain)));
-        const idx = (y * burlapSize + x) * 4;
-        burlapColor[idx] = v;
-        burlapColor[idx + 1] = Math.round(v * 0.94);
-        burlapColor[idx + 2] = Math.round(v * 0.78);
-        burlapColor[idx + 3] = 255;
-        burlapBump[idx] =
-          burlapBump[idx + 1] =
-          burlapBump[idx + 2] =
-            Math.max(0, Math.min(255, Math.round(128 + weave * 3 + grain)));
-        burlapBump[idx + 3] = 255;
-      }
-    }
-    const bagColorTex = new T.DataTexture(
-      burlapColor,
-      burlapSize,
-      burlapSize,
-      T.RGBAFormat,
-    );
-    bagColorTex.wrapS = bagColorTex.wrapT = T.RepeatWrapping;
-    bagColorTex.repeat.set(3, 2);
-    bagColorTex.colorSpace = T.SRGBColorSpace;
-    bagColorTex.needsUpdate = true;
-    const bagBumpTex = new T.DataTexture(
-      burlapBump,
-      burlapSize,
-      burlapSize,
-      T.RGBAFormat,
-    );
-    bagBumpTex.wrapS = bagBumpTex.wrapT = T.RepeatWrapping;
-    bagBumpTex.repeat.set(3, 2);
-    bagBumpTex.needsUpdate = true;
+    const { bagMap: bagColorTex, bagBump: bagBumpTex } = burlapMaps();
     a.textures.add(bagColorTex);
     a.textures.add(bagBumpTex);
     const bagMaterial = a.mat('#a89b7c', 0.98);
     bagMaterial.map = bagColorTex;
     bagMaterial.bumpMap = bagBumpTex;
     bagMaterial.bumpScale = 0.04;
-    const bagGeometry = new T.SphereGeometry(1, 16, 10);
-    const seamGeometry = new T.TorusGeometry(1, 0.01, 4, 24);
-    const bp = bagGeometry.attributes.position;
-    for (let i = 0; i < bp.count; i++) {
-      const x = bp.getX(i),
-        y = bp.getY(i),
-        z = bp.getZ(i);
-      bp.setXYZ(
-        i,
-        Math.sign(x) * Math.abs(x) ** 0.7,
-        Math.sign(y) *
-          Math.abs(y) ** 0.65 *
-          (1 + Math.sin(x * 24 + z * 17) * 0.035),
-        Math.sign(z) * Math.abs(z) ** 0.7,
-      );
-    }
-    bagGeometry.computeVertexNormals();
+    const bagGeometry = sandbagGeometry(2, 2, 2);
     for (let row = 0; row < 2; row++)
       for (let i = 0; i < 32; i++) {
         const angle = ((i + row * 0.5) / 32) * Math.PI * 2;
@@ -537,17 +470,9 @@ export class FlakScene {
           bagGeometry,
           bagMaterial,
           [Math.sin(angle) * 7.3, 5.65 + row * 0.3, 4 + Math.cos(angle) * 7.3],
-          [0.68, 0.19, 0.37],
+          [0.75, 0.19 + (i % 3) * 0.009, 0.37],
         );
-        bag.rotation.y = angle;
-        const seam = a.mesh(
-          root,
-          seamGeometry,
-          a.wood,
-          [Math.sin(angle) * 7.3, 5.65 + row * 0.3, 4 + Math.cos(angle) * 7.3],
-          [0.65, 0.18, 0.35],
-        );
-        seam.rotation.y = angle;
+        bag.rotation.set(0.06 * Math.sin(i), angle, 0.045 * Math.cos(i * 3));
       }
     // Radial floor joints and drainage channels give the battery human scale.
     for (let i = 0; i < 12; i++) {
@@ -563,7 +488,6 @@ export class FlakScene {
     consolidate(root, a);
     baseCylinder.dispose();
     bagGeometry.dispose();
-    seamGeometry.dispose();
     this.scene.add(root);
     const tuftPositions: number[] = [];
     for (let b = 0; b < 3; b++) {
@@ -672,9 +596,7 @@ export class FlakScene {
     this.smoke.clear();
     this.flashes.clear();
     this.tracers.clear();
-    this.sight.pips.fill(0);
     this.sight.cues.fill(0);
-    this.sight.onTarget = false;
     for (const p of this.planes) {
       p.id = -1;
       p.root.visible = false;
@@ -1094,32 +1016,6 @@ export class FlakScene {
     this.sight.cues[o + 4] = 1;
     return slot + 1;
   }
-  /** Fill one lead-mark slot: where the sight must be laid to hit this target. */
-  private pip(
-    slot: number,
-    target: Vec & { vx: number; vy: number; vz: number },
-    kind: number,
-    tolerance: number,
-  ) {
-    if (slot >= PIP_SLOTS) return slot;
-    const lead = leadPoint(this.eye, target, this.lead);
-    const dx = lead.x - this.eye.x,
-      dy = lead.y - this.eye.y,
-      dz = lead.z - this.eye.z;
-    const range = Math.hypot(dx, dy, dz);
-    const cos = (dx * this.dir.x + dy * this.dir.y + dz * this.dir.z) / range;
-    if (cos < 0.2 || range > 1150) return slot;
-    const v = this.point.set(lead.x, lead.y, lead.z).project(this.camera);
-    if (Math.abs(v.x) > 1.02 || Math.abs(v.y) > 1.02) return slot;
-    const on = Math.acos(Math.min(1, cos)) < tolerance / range;
-    const o = slot * PIP_STRIDE;
-    this.sight.pips[o] = (v.x * 0.5 + 0.5) * this.width;
-    this.sight.pips[o + 1] = (0.5 - v.y * 0.5) * this.height;
-    this.sight.pips[o + 2] = on ? 2 : 1;
-    this.sight.pips[o + 3] = kind;
-    if (on) this.sight.onTarget = true;
-    return slot + 1;
-  }
   render(s: FlakState, zoom: boolean, reducedMotion = false) {
     if (this.disposed) return;
     const dt = Math.max(0, Math.min(0.15, s.time - this.previous));
@@ -1186,22 +1082,17 @@ export class FlakScene {
         slot.id = -1;
         slot.root.visible = false;
       }
-    this.sight.pips.fill(0);
     this.sight.cues.fill(0);
-    this.sight.onTarget = false;
-    let pips = 0,
-      cues = 0;
+    let cues = 0;
     const playing = s.status === 'playing';
     // Bombs and diving fighters first: they are the most urgent things in the sky.
     if (playing) {
       for (let i = 0; i < s.bombs.length; i++) {
         const b = s.bombs[i];
-        pips = this.pip(pips, b, 1, 4);
         cues = this.cue(cues, b.x, b.y, b.z, 3);
       }
       for (const p of s.planes)
         if (p.health > 0 && p.mode === 'dive') {
-          pips = this.pip(pips, p, 2, 5);
           cues = this.cue(cues, p.x, p.y, p.z, 6);
         }
     }
@@ -1232,7 +1123,6 @@ export class FlakScene {
       for (const prop of slot.props)
         prop.rotation.z = s.time * (p.health > 0 ? 41 : 12);
       if (p.health > 0 && playing && p.mode !== 'dive') {
-        pips = this.pip(pips, p, 0, p.kind === 'fighter' ? 5 : 7);
         cues = this.cue(cues, p.x, p.y, p.z, CUE_KIND[p.kind]);
       }
       if (p.hit) {

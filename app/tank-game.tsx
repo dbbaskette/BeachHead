@@ -239,7 +239,8 @@ export default function TankGame({ onReturn }: { onReturn: () => void }) {
         2800,
       );
     } else if (e.target) m.hit = now + 170;
-    else if (e.kind === 'reloaded') m.ready = now + 320;
+    else if (e.kind === 'reloaded' && s.weapon === 'cannon')
+      m.ready = now + 320;
     else if (e.kind === 'damage' || e.kind === 'ricochet') {
       const slot = m.hits[m.next++ % HIT_SLOTS];
       slot.bearing = e.bearing ?? s.yaw;
@@ -492,6 +493,8 @@ export default function TankGame({ onReturn }: { onReturn: () => void }) {
         if (controls.current.end(e.pointerId)) stick();
         return;
       }
+      // The fire finger can slide while the other thumb steers the view.
+      if (e.target instanceof Element && e.target.closest('.tank-fire')) return;
       const prevMove = controls.current.stick;
       const prevAim = controls.current.aimStick;
       const delta = controls.current.move(e.pointerId, e.clientX, e.clientY);
@@ -571,7 +574,8 @@ export default function TankGame({ onReturn }: { onReturn: () => void }) {
         pitch:
           (held('ArrowUp') - held('ArrowDown') - controls.current.turn.y) *
           (fine ? 0.4 : 1),
-        fire: controls.current.takeFire(!!held('Space')),
+        fire: dt > 0 && controls.current.takeFire(!!held('Space')),
+        sight: scene.current?.sight,
         repair: !!held('KeyR') || repairRef.current,
       };
       if (
@@ -777,9 +781,6 @@ export default function TankGame({ onReturn }: { onReturn: () => void }) {
             if (e.button === 2) toggleZoom();
             else begin('look', e);
           }}
-          onPointerEnter={(e) => {
-            mousePoint.current = { x: e.clientX, y: e.clientY };
-          }}
           onPointerLeave={() => {
             mousePoint.current = null;
           }}
@@ -938,11 +939,11 @@ export default function TankGame({ onReturn }: { onReturn: () => void }) {
               </small>
               <b>
                 {hud.weapon === 'mg'
-                  ? hud.heat > 0.97
+                  ? hud.heat >= 0.98
                     ? 'Overheated'
                     : 'Ready'
-                  : hud.reload > 0.12
-                    ? `Loading ${hud.reload.toFixed(1)}s`
+                  : hud.reload > 0
+                    ? `Loading ${(Math.ceil(hud.reload * 10) / 10).toFixed(1)}s`
                     : 'Ready'}
               </b>
               <meter
@@ -1028,7 +1029,13 @@ export default function TankGame({ onReturn }: { onReturn: () => void }) {
                 onPointerDown={(e) => begin('fire', e)}
               >
                 <Crosshair />
-                <b>Fire</b>
+                <b>
+                  {hud.weapon === 'cannon' && hud.reload > 0
+                    ? 'Loading'
+                    : hud.weapon === 'mg' && hud.heat >= 0.98
+                      ? 'Cooling'
+                      : 'Fire'}
+                </b>
               </button>
             </div>
           )}

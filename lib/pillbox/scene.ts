@@ -1,3 +1,4 @@
+import { surfaceTexture } from '../surface-texture';
 import { AIM_PLANE_HEIGHT, boundBeachSwipe } from './swipe-bounds';
 import { BeachPhoneSight } from './phone-sight';
 import {
@@ -34,6 +35,7 @@ import { TacticalRenderer, supportCrew } from './tactical-renderer';
 import { VehicleRenderer } from './vehicles';
 import { BEACH_OBSTACLES } from './navigation';
 import * as THREE from 'three';
+import { sandbagGeometry } from '../sandbag';
 import { InfantryRenderer } from './infantry';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -230,11 +232,8 @@ function proceduralSteelPbr() {
     }
   }
   const make = (data: Uint8Array, srgb: boolean) => {
-    const t = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
-    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    const t = surfaceTexture(data, size, srgb);
     t.anisotropy = 4;
-    if (srgb) t.colorSpace = THREE.SRGBColorSpace;
-    t.needsUpdate = true;
     return t;
   };
   return {
@@ -589,7 +588,9 @@ export class PillboxScene {
       this.scene.add(
         mesh(cheek, concreteDark, [side * 9.75, 7, -1.5], [0, side * 0.32, 0]),
       );
-    const sandbagGeo = geo(new RoundedBoxGeometry(0.85, 1.98, 0.96, 3, 0.21));
+    const sandbagGeo = geo(
+      sandbagGeometry(1.98, 0.85, 0.96).rotateZ(-Math.PI / 2),
+    );
     const sandbags = new THREE.InstancedMesh(sandbagGeo, webbing, 42);
     const dummy = new THREE.Object3D();
     for (let i = 0; i < 42; i++) {
@@ -649,6 +650,20 @@ export class PillboxScene {
           ctx.fillStyle = '#515b54';
           ctx.fillRect(x, y + 6, 2, 2);
         }
+      }
+      // Waterline grime, worn top edge and oxide runs below the plate joins.
+      const wash = ctx.createLinearGradient(0, 0, 0, 512);
+      wash.addColorStop(0, 'rgba(238,235,211,.56)');
+      wash.addColorStop(0.06, 'rgba(238,235,211,0)');
+      wash.addColorStop(0.72, 'rgba(40,51,48,0)');
+      wash.addColorStop(1, 'rgba(40,51,48,.72)');
+      ctx.fillStyle = wash;
+      ctx.fillRect(0, 0, 512, 512);
+      for (let i = 0; i < 48; i++) {
+        const x = 12 + ((i * 7) % 16) * 32,
+          y = 6 + Math.floor(i / 16) * 128;
+        ctx.fillStyle = 'rgba(105,53,26,.27)';
+        ctx.fillRect(x, y, 2 + (i % 5), 12 + ((i * 29) % 64));
       }
     });
     this.textures.push(hullMap);
@@ -793,14 +808,14 @@ export class PillboxScene {
     for (let i = 0; i < steelObstacles.length; i++)
       for (let arm = 0; arm < 3; arm++) {
         const o = steelObstacles[i];
-        dummy.position.set(o.x, 1.2, o.z);
+        dummy.position.set(o.x, beachHeight(o.x, o.z) + 1.2, o.z);
         dummy.rotation.set((arm * Math.PI) / 3, i * 0.71, Math.PI / 4);
         dummy.updateMatrix();
         obstacles.setMatrixAt(i * 3 + arm, dummy.matrix);
       }
     obstacles.castShadow = true;
     this.scene.add(obstacles);
-    const coverGeo = geo(new RoundedBoxGeometry(8, 1.25, 1.5, 3, 0.12));
+    const coverGeo = geo(new RoundedBoxGeometry(8, 1.25, 1.5, 1, 0.12));
     const covers = new THREE.InstancedMesh(coverGeo, concrete, 10);
     let n = 0;
     for (const z of COVER_ROWS)
@@ -830,15 +845,15 @@ export class PillboxScene {
     for (const o of wireObstacles)
       for (const z of [o.z - 3, o.z + 3]) {
         for (const x of [o.x - o.halfX, o.x + o.halfX]) {
-          dummy.position.set(x, 1, z);
+          dummy.position.set(x, beachHeight(x, z) + 1, z);
           dummy.rotation.set(0, 0, 0.08);
           dummy.updateMatrix();
           posts.setMatrixAt(postIndex++, dummy.matrix);
         }
         let prevX = o.x - o.halfX;
-        let prevY = 0.9 + Math.sin(prevX * 1.3) * 0.28;
+        let prevY = beachHeight(prevX, z) + 0.9 + Math.sin(prevX * 1.3) * 0.28;
         for (let x = o.x - o.halfX + 0.5; x <= o.x + o.halfX; x += 0.5) {
-          const y = 0.9 + Math.sin(x * 1.3) * 0.28;
+          const y = beachHeight(x, z) + 0.9 + Math.sin(x * 1.3) * 0.28;
           wirePositions.push(prevX, prevY, z, x, y, z);
           prevX = x;
           prevY = y;
