@@ -5,24 +5,22 @@ import { createAirBattle, startAirBattle, stepAir } from './simulation';
 import { NEUTRAL } from './types';
 import {
   bombSolution,
-  bombAim,
+  CONVERGENCE,
   firstSurface,
   gunSolutions,
   predictImpact,
   projectilePoint,
   bombLock,
   releaseBomb,
-  TOSS_FAR,
 } from './weapons';
 import {
   BOMBS_PER_PASS,
   SPEED,
-  AIM_NEAR,
+  steerToLane,
   CORRIDOR,
   CRUISE_ALTITUDE,
   GUNS,
   RACKS,
-  SLIDE,
   hardpoint,
   steerRelative,
 } from './flight';
@@ -222,96 +220,49 @@ void test('unattended mission loses and a surviving aircraft cannot win with an 
   assert.match(miss.outcome, /transport escaped/);
 });
 
-void test('pointed aim steers the aircraft, converges the guns and snaps to a nearby target', () => {
+void test('both streams meet at the same point on the plane axis as it turns', () => {
   const b = startAirBattle();
   b.phase = 'attack';
-  const f = b.aircraft,
-    target = makeTarget('craft', 'c', f.position.x + 30, f.position.z - 300);
-  target.velocity.x = 0;
-  b.targets = [target];
-  // An aim a few metres off the hull still locks on; the guns then converge there.
-  stepAir(b, {
-    ...NEUTRAL,
-    aim: { x: target.position.x + 20, z: target.position.z, assist: 16 },
-  });
-  assert.equal(f.locked, 'c');
-  assert.ok(f.aim);
-  const shots = gunSolutions(f, f.aim);
-  for (const shot of shots) {
-    const flight =
-        Math.abs(f.aim.z - shot.origin.z) / Math.abs(shot.velocity.z),
-      x = shot.origin.x + shot.velocity.x * flight;
-    assert.ok(Math.abs(x - f.aim.x) < 1.5);
+  for (const heading of [0, 0.45, Math.PI]) {
+    const f = b.aircraft;
+    Object.assign(f, { heading, pitch: -0.2, bank: 0.3 });
+    const fixed = hardpoint(f, CONVERGENCE);
+    const shots = gunSolutions(f);
+    for (const shot of shots) {
+      const time =
+        new THREE.Vector3().copy(fixed).distanceTo(shot.origin) /
+        new THREE.Vector3().copy(shot.velocity).length();
+      assert.ok(
+        new THREE.Vector3()
+          .copy(projectilePoint(shot, time))
+          .distanceTo(fixed) < 1e-8,
+      );
+    }
+    steerToLane(b, f.position.x + 100);
+    assert.deepEqual(
+      gunSolutions(f),
+      shots,
+      'a new course cannot move the sight ahead of the plane',
+    );
   }
-  const start = f.position.x;
-  for (let i = 0; i < 120; i++)
-    stepAir(b, {
-      ...NEUTRAL,
-      aim: { x: start + 150, z: f.position.z - 300, assist: 0 },
-    });
-  assert.ok(f.position.x > start + 20, 'the aircraft leans toward the sight');
-  assert.ok(
-    f.position.x < start + SLIDE + 0.01,
-    'but never chases it across the bay',
-  );
-  assert.ok(Math.abs(f.position.y - CRUISE_ALTITUDE) < 0.01);
-  // With no pointer the legacy stick still works and the lock clears.
-  stepAir(b, NEUTRAL);
-  assert.equal(f.locked, null);
 });
 
-void test('a bomb lands on the pointed sight, a lock holds, and the toss has a limit', () => {
+void test('a release keeps its original motion even when the plane changes course', () => {
   const b = startAirBattle();
   b.phase = 'attack';
-  const f = b.aircraft,
-    land = (aim: { x: number; z: number; assist: number }) => {
-      b.projectiles = [];
-      b.bombs = BOMBS_PER_PASS;
-      b.bombCooldown = 0;
-      stepAir(b, { ...NEUTRAL, aim });
-      const bomb = releaseBomb(b);
-      assert.ok(bomb);
-      return predictImpact(bomb, b.targets)?.position;
-    };
-  b.targets = [];
-  // Open water well off to one side: the bomb goes where the sight is, not under the nose.
-  const open = { x: f.position.x - 90, z: f.position.z - 260, assist: 0 },
-    splash = land(open);
-  assert.ok(splash);
-  assert.ok(Math.hypot(splash.x - open.x, splash.z - open.z) < 3);
-  // Past the envelope the throw stops at its far edge instead of following the sight.
-  const far = land({ x: f.position.x, z: f.position.z - 700, assist: 0 });
-  assert.ok(far);
-  assert.ok(Math.abs(f.position.z - far.z - TOSS_FAR) < 12);
-  // A moving craft is led for the bomb's whole fall once the sight has locked it.
-  const craft = makeTarget('craft', 'c', f.position.x - 60, f.position.z - 300);
-  craft.velocity = { x: 6, y: 0, z: 0 };
-  b.targets = [craft];
-  const hit = land({ x: craft.position.x, z: craft.position.z, assist: 16 });
-  assert.equal(f.locked, 'c');
-  assert.ok(hit);
-  const seconds = Math.sqrt((2 * f.position.y) / 9.81),
-    met = craft.position.x + craft.velocity.x * seconds;
-  assert.ok(Math.abs(hit.x - met) < craft.half.x + 2);
-  // The sight can drift well off the hull before the lock lets go.
-  stepAir(b, {
-    ...NEUTRAL,
-    aim: {
-      x: craft.position.x + craft.half.x + 30,
-      z: craft.position.z,
-      assist: 16,
-    },
-  });
-  assert.equal(f.locked, 'c');
-  stepAir(b, {
-    ...NEUTRAL,
-    aim: {
-      x: craft.position.x + craft.half.x + 60,
-      z: craft.position.z,
-      assist: 16,
-    },
-  });
-  assert.equal(f.locked, null);
+  for (let i = 0; i < 30; i++) stepAir(b, { ...NEUTRAL, x: 1, y: -0.5 });
+  const f = b.aircraft;
+  const before = { ...f.velocity };
+  const bomb = releaseBomb(b)!;
+  assert.deepEqual(bomb.velocity, before);
+  assert.notEqual(bomb.velocity, f.velocity);
+  const expected = projectilePoint(bomb, 1);
+  for (let i = 0; i < 60; i++) stepAir(b, { ...NEUTRAL, x: -1, y: 1 });
+  assert.ok(f.velocity.x < 0 && before.x > 0);
+  assert.ok(
+    new THREE.Vector3().copy(bomb.position).distanceTo(expected) < 1e-7,
+  );
+  assert.ok(bomb.position.y < bomb.origin.y);
 });
 
 void test('the bomb sight locks inside its ring, streaks pay more, and each pass rearms', () => {
@@ -351,48 +302,46 @@ void test('the bomb sight locks inside its ring, streaks pay more, and each pass
   assert.ok(rearmed);
 });
 
-void test('first run leaves time to line up the nearest boat and a lock alone never fires', () => {
+void test('first run leaves time to steer, and only a deliberate press fires', () => {
   const b = startAirBattle();
-  const boat = b.targets
-    .filter((t) => t.kind === 'craft')
-    .sort((a, b) => b.position.z - a.position.z)[0];
-  const start = b.aircraft.position.z;
+  const boat = b.targets.find((t) => t.id === 'craft-1')!;
   for (let i = 0; i < 300 && b.phase === 'approach'; i++) stepAir(b);
   assert.equal(b.phase, 'attack');
-  assert.ok(start > 1690);
-  assert.ok((b.aircraft.position.z - boat.position.z - AIM_NEAR) / SPEED >= 6);
-  const input = {
-    ...NEUTRAL,
-    aim: { x: boat.position.x, z: boat.position.z, assist: 30 },
-  };
-  for (let i = 0; i < 60; i++) stepAir(b, input);
-  assert.equal(b.aircraft.locked, boat.id);
+  assert.ok((b.aircraft.position.z - boat.position.z) / SPEED >= 8);
+  steerToLane(b, boat.position.x);
+  for (let i = 0; i < 60; i++) stepAir(b);
   assert.equal(b.shots, 0);
-  stepAir(b, { ...input, fire: true });
-  assert.ok(b.shots > 0);
-  const shots = b.shots;
-  for (let i = 0; i < 60; i++) stepAir(b, input);
-  assert.equal(b.shots, shots);
+  stepAir(b, { ...NEUTRAL, fire: true });
+  assert.equal(b.shots, 2);
+  for (let i = 0; i < 60; i++) stepAir(b);
+  assert.equal(b.shots, 2);
 });
 
-void test('the first boat can be selected and bombed well ahead of the aircraft', () => {
+void test('one tap changes course once and the first boat crosses the natural drop ring', () => {
   const b = startAirBattle();
-  for (let i = 0; i < 300 && b.phase === 'approach'; i++) stepAir(b, NEUTRAL);
-  assert.equal(b.phase, 'attack');
+  for (let i = 0; i < 300 && b.phase === 'approach'; i++) stepAir(b);
   const boat = b.targets.find((t) => t.id === 'craft-1')!;
-  const track = () => ({
-    ...NEUTRAL,
-    aim: { x: boat.position.x, z: boat.position.z, assist: 30 },
-  });
-  for (let i = 0; i < 60; i++) stepAir(b, track());
-  assert.equal(b.aircraft.locked, boat.id);
-  assert.ok(b.aircraft.position.z - boat.position.z > 250);
-  const hit = predictImpact(bombSolution(b.aircraft, 0, bombAim(b)), b.targets);
-  assert.ok(hit);
-  assert.equal(bombLock(b.targets, hit.position, hit.seconds)?.id, boat.id);
+  const lane = boat.position.x;
+  steerToLane(b, lane);
+  const preview = () => predictImpact(bombSolution(b.aircraft, 0), b.targets)!;
+  const early = preview();
+  assert.equal(bombLock(b.targets, early.position, early.seconds), null);
+  let window = 0;
+  for (let i = 0; i < 330; i++) {
+    stepAir(b);
+    if (i % 3 !== 0) continue;
+    const hit = preview();
+    if (bombLock(b.targets, hit.position, hit.seconds)?.id === boat.id)
+      window++;
+    if (window === 7) break;
+  }
+  assert.equal(window, 7);
+  assert.ok(Math.abs(b.aircraft.position.x - lane) < 1);
+  assert.ok(boat.position.x - lane > 5);
+  assert.ok(b.aircraft.position.z - boat.position.z > 180);
   assert.equal(b.bombs, BOMBS_PER_PASS);
-  stepAir(b, { ...track(), bomb: true });
-  for (let i = 0; i < 250; i++) stepAir(b, NEUTRAL);
+  stepAir(b, { ...NEUTRAL, bomb: true });
+  for (let i = 0; i < 260; i++) stepAir(b);
   assert.equal(b.bombs, BOMBS_PER_PASS - 1);
   assert.ok(boat.health <= 0);
 });

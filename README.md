@@ -93,9 +93,9 @@ Frontal armor reduces damage; a rocket into the flank or rear can break a track,
 
 **PLAYABLE · GUIDED FIGHTER-BOMBER MISSION**
 
-Fly three automatic attack passes across the bay, along the beach and against the striped command transport. The route and altitude fly themselves: **point at what you want to hit**. One sight aims both the guns and the bombs, and the aircraft leans toward it without chasing it across the bay. The racks are reloaded with **four bombs for every pass**. Destroy the command transport and survive the exit to win. Shore flak commits to a point when fired and marks it with a red ring at flight level: point away from it to slide clear before the fuse runs down, or silence the batteries before later passes.
+Fly three guided passes across the bay, along the beach and against the striped command transport. Steer the plane with the mouse, WASD or the arrow keys. The plane banks and pitches as you move and settles into a shallow dive when you let go. The white crosshair follows the nose. Holding Strafe fires both streams forward toward a fixed point. There is no automatic tracking or firing.
 
-The crosshair is the gun sight; it snaps onto a target it is nearly touching and holds that lock while you track it. A bomb is thrown to land on the ring under the sight, and leads a locked target that is moving: the ring turns green, reads **DROP** and sounds a tone when a target is inside the blast. A sight held far ahead or far to the side stops the ring at the edge of the throw. Kills in quick succession build a streak worth up to double score. The default view is a chase camera behind the aircraft; **C** switches to the cockpit. Smoke, sinking wrecks, interrupted unloading and surviving defenses persist between passes. A full mission lasts about **2½ minutes**.
+The amber ring previews where a bomb released now would land. Each bomb carries the plane’s motion at release and falls independently as you fly on. A green **DROP** cue and a tone signal a possible hit. Red circles warn of incoming flak. Each pass starts with **four bombs**. Destroy the command transport and survive the exit to win. Press **C** to switch between chase and cockpit views. The mission lasts about **2½ minutes**.
 
 [Validation and measured limits](docs/stage-3-validation.md) · [Flight and asset notes](docs/air-assets.md) · [Remaining playtest work](https://github.com/dbbaskette/BeachHead/issues/12)
 
@@ -105,7 +105,7 @@ The crosshair is the gun sight; it snaps onto a target it is nearly touching and
 
 | Action | Stage 1 — Naval battle | Stage 3 — Air assault | Stage 4 — Beach defense |
 | --- | --- | --- | --- |
-| Aim / fly | Mouse; WASD / arrows | Point with the mouse (guns and bombs); WASD / arrows | Mouse; WASD / arrows |
+| Aim / fly | Mouse; WASD / arrows | Move the mouse or use WASD / arrows to steer | Mouse; WASD / arrows |
 | Fire guns | Hold left mouse or Space | Hold left mouse or **F** | Hold left mouse or Space |
 | Range / altitude | Mouse wheel; W/S | Automatic cruise height | Mouse wheel; W/S |
 | Fine control | Shift / right mouse | Aim assist near targets | Small pointer movements |
@@ -115,7 +115,7 @@ The crosshair is the gun sight; it snaps onto a target it is nearly touching and
 
 All stages have visible controls, mute and reduced-motion support. Leaving the tab pauses combat. Focused buttons retain normal keyboard behavior.
 
-**Phones and tablets:** the game automatically switches to touch controls with a clear central view. In Stage 1, gently move and hold the left pad to aim; hold Fire to shoot again after reloading, tap the target readout to cycle ships, and tap the optic for a closer view. In Stage 3, tap a boat to track it, or move the sight with the left pad or a swipe. A selected target stays under the sight when you lift your thumb. Hold Strafe to fire and release to stop. Tap Bomb when the green **DROP** cue appears. Red rings warn of incoming flak. Pause opens the route back to the menu. In Stage 4, swipe the left pad to aim: the sight stops when your thumb stops. Lift and swipe again to keep moving. Hold Fire with your other thumb, use short bursts, and tap the grenade / air-support buttons beside the controls (above them in portrait). Both thumbs work independently, and dragging the battlefield also adjusts aim without firing.
+**Phones and tablets:** the game automatically switches to touch controls with a clear central view. In Stage 1, gently move and hold the left pad to aim; hold Fire to shoot again after reloading, tap the target readout to cycle ships, and tap the optic for a closer view. In Stage 3, drag the view or use the Fly pad to steer. Tap the water to change course once. Hold Strafe to fire and release to stop. Tap Bomb to drop one bomb when the green **DROP** cue appears. Pause opens the route back to the menu. In Stage 4, swipe the left pad to aim: the sight stops when your thumb stops. Lift and swipe again to keep moving. Hold Fire with your other thumb, use short bursts, and tap the grenade / air-support buttons beside the controls (above them in portrait). Both thumbs work independently, and dragging the battlefield also adjusts aim without firing.
 
 Portrait and landscape are supported; landscape offers the widest view. Menus scroll on small screens, controls respect screen notches, and rotating or leaving the app pauses combat. Mobile rendering uses a lower pixel-density cap and shadow resolution. Device performance and touch feel still depend on the browser and hardware.
 

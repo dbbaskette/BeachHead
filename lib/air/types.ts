@@ -33,10 +33,6 @@ export type Aircraft = {
   desiredOffset: number;
   desiredAltitude: number;
   lateralSpeed: number;
-  /** World point the guns converge on, or null for the fixed boresight. */
-  aim: Vec3 | null;
-  /** Target the aim assist has snapped to, if any. */
-  locked: string | null;
 };
 export type Projectile = {
   id: number;
@@ -56,14 +52,11 @@ export type FlakShot = {
   age: number;
   fuse: number;
 };
-/** A pointed aim: a world surface point, plus how generously to snap to targets. */
-export type AimInput = { x: number; z: number; assist?: number };
 export type AirInput = {
   x: number;
   y: number;
   fire: boolean;
   bomb: boolean;
-  aim?: AimInput | null;
 };
 export type AirEvent =
   | { type: 'guns'; points: Vec3[] }

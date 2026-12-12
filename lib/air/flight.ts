@@ -1,5 +1,4 @@
 import type { Aircraft, AirBattle, AirInput, Vec3 } from './types';
-import { terrainHeight } from './targets';
 export const SPEED = 65;
 export const CORRIDOR = 220;
 export const MIN_ALTITUDE = 34;
@@ -10,14 +9,8 @@ export const passSeconds = (pass: number) => (pass === 0 ? 44 : 40);
 const START_Z = (APPROACH_SECONDS + passSeconds(0)) * SPEED - 1300;
 export const CRUISE_ALTITUDE = 72;
 export const BOMBS_PER_PASS = 4;
-/** A pointed aim slides the aircraft only this far off the route, by this share of the aim. */
-export const SLIDE = 60;
-export const SLIDE_SHARE = 0.3;
-/** Pointed aim is held inside a forward cone so the guns stay believable. */
-export const AIM_NEAR = 110;
-export const AIM_FAR = 720;
-/** How many times the snap radius a held lock survives. */
-export const LOCK_HOLD = 2.4;
+// The arcade pass holds altitude while the nose settles into a shallow dive.
+const RUN_PITCH = -0.17;
 export const CENTERS = [-170, 130, -190];
 export const GUNS: readonly Vec3[] = [
   { x: -5.2, y: -0.15, z: -1.4 },
@@ -69,8 +62,6 @@ export function createAircraft(): Aircraft {
     desiredOffset: 0,
     desiredAltitude: CRUISE_ALTITUDE,
     lateralSpeed: 0,
-    aim: null,
-    locked: null,
   };
 }
 export function steerRelative(
@@ -91,6 +82,20 @@ export function steerRelative(
     b.aircraft.desiredAltitude - clamp(dy, -150, 150) * 0.3 * gain,
     MIN_ALTITUDE,
     MAX_ALTITUDE,
+  );
+}
+/** A tap sets a lane once. The plane never follows a moving target. */
+export function steerToLane(b: AirBattle, worldX: number) {
+  if (
+    b.status !== 'playing' ||
+    (b.phase !== 'attack' && b.phase !== 'approach') ||
+    !Number.isFinite(worldX)
+  )
+    return;
+  b.aircraft.desiredOffset = clamp(
+    (worldX - CENTERS[b.pass]) * (b.pass === 1 ? -1 : 1),
+    -CORRIDOR,
+    CORRIDOR,
   );
 }
 export function settleFlight(b: AirBattle) {
@@ -114,25 +119,9 @@ export function fly(b: AirBattle, input: AirInput, dt: number) {
     f.bank = -Math.sin(Math.PI * t) * 0.5;
     f.pitch = 0;
     f.velocity = { x: 0, y: 0, z: 0 };
-    f.aim = null;
-    f.locked = null;
     return;
   }
-  const pointed = b.phase !== 'exit' ? resolveAim(b, input.aim) : null;
-  if (!pointed) {
-    f.aim = null;
-    f.locked = null;
-  }
   if (b.phase !== 'exit') {
-    // A pointed aim steers the aircraft toward it; the stick remains a direct nudge.
-    // The aircraft leans toward the sight rather than chasing it, so the view holds steady
-    // and a target stays under the cursor that picked it.
-    if (pointed)
-      f.desiredOffset = clamp(
-        (pointed.x - CENTERS[b.pass]) * Math.cos(route) * SLIDE_SHARE,
-        -SLIDE,
-        SLIDE,
-      );
     f.desiredOffset = clamp(
       f.desiredOffset + clamp(input.x, -1, 1) * 65 * dt,
       -CORRIDOR,
@@ -144,9 +133,7 @@ export function fly(b: AirBattle, input: AirInput, dt: number) {
       MAX_ALTITUDE,
     );
   }
-  const desired = pointed
-    ? clamp((f.desiredOffset - f.offset) * 1.5, -52, 52)
-    : clamp((f.desiredOffset - f.offset) * 2.4, -45, 45);
+  const desired = clamp((f.desiredOffset - f.offset) * 2.4, -45, 45);
   f.lateralSpeed = mix(f.lateralSpeed, desired, 1 - Math.exp(-dt * 5));
   const vy = clamp((f.desiredAltitude - f.position.y) * 2, -20, 20);
   f.offset = clamp(f.offset + f.lateralSpeed * dt, -CORRIDOR, CORRIDOR);
@@ -158,65 +145,8 @@ export function fly(b: AirBattle, input: AirInput, dt: number) {
     y: vy,
     z: -Math.cos(route) * SPEED,
   };
-  f.heading = route + Math.atan2(f.lateralSpeed, SPEED) * 0.55;
-  f.pitch = mix(f.pitch, Math.atan2(vy, SPEED), 1 - Math.exp(-dt * 4));
+  f.heading = route + Math.atan2(f.lateralSpeed, SPEED);
+  const pitch = b.phase === 'exit' ? 0 : RUN_PITCH + Math.atan2(vy, SPEED);
+  f.pitch = mix(f.pitch, pitch, 1 - Math.exp(-dt * 4));
   f.bank = mix(f.bank, -f.lateralSpeed / 90, 1 - Math.exp(-dt * 5));
-}
-
-/** Clamp a pointed aim to the forward cone and snap it to a nearby live target. */
-export function resolveAim(b: AirBattle, aim: AirInput['aim']) {
-  const f = b.aircraft;
-  if (
-    !aim ||
-    !Number.isFinite(aim.x) ||
-    !Number.isFinite(aim.z) ||
-    b.phase === 'turn'
-  )
-    return null;
-  const dir = b.pass === 1 ? -1 : 1;
-  const ahead = clamp((f.position.z - aim.z) * dir, AIM_NEAR, AIM_FAR);
-  const reach = ahead * 0.62 + 24;
-  const lateral = clamp((aim.x - f.position.x) * dir, -reach, reach);
-  const point = {
-    x: f.position.x + lateral * dir,
-    y: 0,
-    z: f.position.z - ahead * dir,
-  };
-  point.y = terrainHeight(point.x, point.z);
-  const assist = clamp(aim.assist ?? 14, 0, 60);
-  let best = assist,
-    locked: AirBattle['targets'][number] | null = null;
-  if (assist > 0)
-    for (const t of b.targets) {
-      if (!t.active || t.health <= 0) continue;
-      if ((f.position.z - t.position.z) * dir < AIM_NEAR) continue;
-      // A lock is sticky: the sight has to move well clear before it lets go.
-      const gap =
-        Math.hypot(
-          Math.max(0, Math.abs(t.position.x - point.x) - t.half.x),
-          Math.max(0, Math.abs(t.position.z - point.z) - t.half.z),
-        ) / (t.id === f.locked ? LOCK_HOLD : 1);
-      if (gap < best) {
-        best = gap;
-        locked = t;
-      }
-    }
-  if (locked) {
-    // Lead the deck by the bullet's short flight so a held burst stays on a moving craft.
-    const flight =
-      Math.hypot(
-        locked.position.x - f.position.x,
-        locked.position.z - f.position.z,
-      ) / 640;
-    f.aim = {
-      x: locked.position.x + locked.velocity.x * flight,
-      y: locked.position.y + locked.half.y,
-      z: locked.position.z + locked.velocity.z * flight,
-    };
-    f.locked = locked.id;
-  } else {
-    f.aim = point;
-    f.locked = null;
-  }
-  return point;
 }

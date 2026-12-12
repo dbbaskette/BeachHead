@@ -11,11 +11,12 @@ import { makeCoastalAtmosphere } from './coastal-atmosphere';
 import { placePilotCamera } from './pilot-view';
 import { makeChasePlane } from './chase-plane';
 import { terrainHeight } from './targets';
-import { AIM_FAR, AIM_NEAR, CENTERS, SLIDE } from './flight';
-import { LOCK_RADIUS, bombAim, bombLock } from './weapons';
 import { createBloomComposer } from '../post-processing';
 import { TracerPool, createBombGeometry } from '../vfx';
 import {
+  GRAVITY,
+  LOCK_RADIUS,
+  bombLock,
   bombSolution,
   gunSolutions,
   predictImpact,
@@ -107,7 +108,6 @@ export class AirScene {
   private disposed = false;
   private smokeTime = 0;
   private shake = 0;
-  private predictTime = -1;
   gun: Vec3 | null = null;
   bomb: Vec3 | null = null;
   private frames = new Float64Array(FRAME_RING_CAPACITY);
@@ -254,7 +254,6 @@ export class AirScene {
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(this.width, this.height);
     this.post?.setSize(this.width, this.height);
-    this.predictTime = -1;
     this.onResize?.();
   }
   private applyLens() {
@@ -272,29 +271,6 @@ export class AirScene {
     this.anchored = false;
     this.applyLens();
     this.camera.updateProjectionMatrix();
-    this.predictTime = -1;
-  }
-  /** Pick in screen space so tapping a deck above the water selects its boat. */
-  pickTarget(b: AirBattle, x: number, y: number) {
-    let best = 24,
-      id: string | null = null;
-    const dir = b.pass === 1 ? -1 : 1;
-    for (const t of b.targets) {
-      const ahead = (b.aircraft.position.z - t.position.z) * dir;
-      if (!t.active || t.health <= 0 || ahead < AIM_NEAR || ahead > AIM_FAR)
-        continue;
-      const screen = this.project({
-        ...t.position,
-        y: t.position.y + t.half.y,
-      });
-      if (!screen.visible) continue;
-      const distance = Math.hypot(x - screen.x, y - screen.y);
-      if (distance < best) {
-        best = distance;
-        id = t.id;
-      }
-    }
-    return id;
   }
   /** Surface point under a screen position (NDC), or a far point along the same bearing. */
   pick(nx: number, ny: number): Vec3 {
@@ -328,23 +304,19 @@ export class AirScene {
   private placeChaseCamera(b: AirBattle, dt: number, reduced: boolean) {
     const f = b.aircraft,
       portrait = this.camera.aspect < 1;
-    // Follow the route, not the nose: steering yaw would swing the whole view.
-    const heading = b.phase === 'turn' ? f.heading : b.pass === 1 ? Math.PI : 0;
+    // Portrait needs more of the bank in frame to keep both marks visible.
+    const route = b.pass === 1 ? Math.PI : 0;
+    const yaw = Math.atan2(
+      Math.sin(f.heading - route),
+      Math.cos(f.heading - route),
+    );
+    const heading =
+      b.phase === 'turn' ? f.heading : route + yaw * (portrait ? 0.57 : 0.23);
     const fx = Math.sin(heading),
       fz = -Math.cos(heading);
     const back = portrait ? 62 : 50,
       up = portrait ? 27 : 21;
-    // Hold the view on the route and let the aircraft lean across it: the less the camera
-    // slides, the less the ground drifts under a still cursor. It follows only as far as
-    // keeping the aircraft in frame requires.
-    const half =
-      back *
-      Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) *
-      this.camera.aspect;
-    const follow =
-        b.phase === 'turn' ? 1 : Math.max(0, 1 - (0.72 * half) / SLIDE),
-      centre = CENTERS[Math.min(b.pass, CENTERS.length - 1)],
-      viewX = centre + (f.position.x - centre) * follow;
+    const viewX = f.position.x;
     if (!this.anchored || dt === 0) {
       this.anchor.set(viewX, f.position.y, f.position.z);
       this.anchored = true;
@@ -376,7 +348,6 @@ export class AirScene {
     if (e.type === 'impact' && e.water && e.bomb)
       this.splashes.impact(e.position.x, e.position.z);
     if (e.type === 'damage') this.shake = 0.7;
-    if (e.type === 'phase') this.predictTime = -1;
   }
   project(p: Vec3) {
     const v = new THREE.Vector3(p.x, p.y, p.z).project(this.camera);
@@ -401,7 +372,7 @@ export class AirScene {
     this.aircraft.root.visible = cockpit;
     this.chase.root.visible = !cockpit;
     this.chase.root.position.copy(f.position);
-    this.chase.root.rotation.set(f.pitch, -f.heading, f.bank * 1.15, 'YXZ');
+    this.chase.root.rotation.set(f.pitch, -f.heading, f.bank, 'YXZ');
     this.chase.prop.rotation.z = b.time * 9;
     this.chase.bombs.forEach((rack, i) => {
       rack.visible = b.bombs > 1 || (b.bombs === 1 && i === b.released % 2);
@@ -553,9 +524,9 @@ export class AirScene {
       if (p.kind === 'gun' && tracerCount < 160) {
         this.tracers.set(
           tracerCount++,
-          p.position.x - p.velocity.x * 0.04,
-          p.position.y - p.velocity.y * 0.04,
-          p.position.z - p.velocity.z * 0.04,
+          p.position.x - p.velocity.x * Math.min(0.04, p.age),
+          p.position.y - p.velocity.y * Math.min(0.04, p.age),
+          p.position.z - p.velocity.z * Math.min(0.04, p.age),
           p.position.x,
           p.position.y,
           p.position.z,
@@ -570,7 +541,7 @@ export class AirScene {
         this.object.scale.setScalar(1.1);
         this.object.lookAt(
           p.position.x + p.velocity.x,
-          p.position.y + p.velocity.y - 9.81 * p.age,
+          p.position.y + p.velocity.y - GRAVITY * p.age,
           p.position.z + p.velocity.z,
         );
         this.object.updateMatrix();
@@ -625,40 +596,29 @@ export class AirScene {
       this.touch.matches,
       this.renderer.getPixelRatio(),
     );
-    // A pointed sight moves the bomb ring with the cursor, so it is solved every frame.
-    if (this.predictTime < 0 || f.aim || b.time - this.predictTime > 0.1) {
-      this.predictTime = b.time;
-      const impact =
-        b.bombs && b.phase === 'attack'
-          ? predictImpact(
-              bombSolution(f, b.released % 2, bombAim(b)),
-              b.targets,
-            )
-          : null;
-      this.bomb = impact?.position ?? null;
-      this.bombTarget =
-        impact && b.bombCooldown <= 0
-          ? (bombLock(b.targets, impact.position, impact.seconds)?.id ?? null)
-          : null;
-      const guns = gunSolutions(f);
-      const avg = {
-        origin: {
-          x: (guns[0].origin.x + guns[1].origin.x) / 2,
-          y: (guns[0].origin.y + guns[1].origin.y) / 2,
-          z: (guns[0].origin.z + guns[1].origin.z) / 2,
-        },
-        velocity: {
-          x: (guns[0].velocity.x + guns[1].velocity.x) / 2,
-          y: (guns[0].velocity.y + guns[1].velocity.y) / 2,
-          z: (guns[0].velocity.z + guns[1].velocity.z) / 2,
-        },
-      };
-      this.gun =
-        f.aim ??
-        predictImpact(avg, [], 2)?.position ??
-        projectilePoint(avg, 0.7);
-    }
-    if (f.aim) this.gun = f.aim;
+    // Preview the same unsteered path used at release. The green cue is feedback only.
+    const impact =
+      b.bombs && b.phase === 'attack'
+        ? predictImpact(bombSolution(f, b.released % 2), b.targets)
+        : null;
+    this.bomb = impact?.position ?? null;
+    this.bombTarget =
+      impact && b.bombCooldown <= 0
+        ? (bombLock(b.targets, impact.position, impact.seconds)?.id ?? null)
+        : null;
+    const [left, right] = gunSolutions(f);
+    const midpoint = (a: Vec3, b: Vec3) => ({
+      x: (a.x + b.x) * 0.5,
+      y: (a.y + b.y) * 0.5,
+      z: (a.z + b.z) * 0.5,
+    });
+    const stream = {
+      kind: left.kind,
+      origin: midpoint(left.origin, right.origin),
+      velocity: midpoint(left.velocity, right.velocity),
+    };
+    this.gun =
+      predictImpact(stream, [], 2)?.position ?? projectilePoint(stream, 0.6);
     const ringOn = !!this.bomb && b.status === 'playing' && !cockpit;
     this.bombRing.visible = ringOn;
     if (ringOn && this.bomb) {
@@ -702,7 +662,6 @@ export class AirScene {
     this.splashes.reset();
     this.tracers.clear();
     this.bombs.count = 0;
-    this.predictTime = -1;
     this.smokeTime = this.shake = this.trailTime = 0;
     this.anchored = false;
     this.bombTarget = null;
