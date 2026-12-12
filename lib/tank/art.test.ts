@@ -4,6 +4,7 @@ import * as T from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { consolidateTank, makeAlly, makeCover, makeTank, TankArt } from './art';
 import { village } from './map';
+import { HouseDamage } from './masonry';
 void test('rounded and indexed geometry batch together without losing parts or doubling group transforms', () => {
   const parent = new T.Group(),
     root = new T.Group();
@@ -38,7 +39,7 @@ void test('rounded and indexed geometry batch together without losing parts or d
   mat.dispose();
 });
 
-void test('intact house stays batched while hidden fracture panels preserve the complete model', () => {
+function houseArt() {
   // Geometry fixture exercises production batching without loading browser textures.
   const a = Object.create(TankArt.prototype) as TankArt;
   a.geometries = new Set();
@@ -50,10 +51,15 @@ void test('intact house stays batched while hidden fracture panels preserve the 
   a.roof = a.mat('#555', 1);
   a.wood = a.mat('#765', 1);
   a.dark = a.mat('#222', 1);
+  return a;
+}
+void test('intact house stays batched while hidden fracture panels preserve the complete model', () => {
+  const a = houseArt();
   const c = village().find((c) => c.kind === 'house')!;
   const model = makeCover(a, c);
   assert.equal(model.fractured.visible, false);
-  assert.equal(model.collapseParts.length, 6);
+  assert.equal(model.collapseParts.length, 30);
+  assert.ok(model.collapseParts.every((part) => part.children.length > 0));
   assert.equal(model.intact.children.length, 4);
   const count = (root: T.Group) => {
     let n = 0;
@@ -250,4 +256,70 @@ void test('world-space UVs scale scaled house panels while preserving alpha-test
   makeAlly(a);
   assert.equal(a.materials.size, matsAfterFirstAlly);
   a.dispose();
+});
+
+void test('damage removes real facade triangles, persists through collapse and resets on retry', () => {
+  const art = houseArt();
+  const c = village().find((c) => c.kind === 'house')!;
+  const model = makeCover(art, c);
+  const damage = new HouseDamage(model, art);
+  const nearWall = (
+    group: T.Group,
+    x: number,
+    z: number,
+    nx: number,
+    nz: number,
+  ) => {
+    model.root.updateMatrixWorld(true);
+    const ray = new T.Raycaster(
+      new T.Vector3(x + nx * 4, 4, z + nz * 4),
+      new T.Vector3(-nx, 0, -nz),
+      0,
+      4.8,
+    );
+    return ray.intersectObject(group, true).length > 0;
+  };
+  const front = (group: T.Group) => nearWall(group, c.x, c.z + c.d / 2, 0, 1);
+  const right = (group: T.Group) => nearWall(group, c.x + c.w / 2, c.z, 1, 0);
+  assert.ok(front(model.intact) && front(model.fractured));
+  const pristine = model.intact.children.map((m) => (m as T.Mesh).geometry);
+  c.breaches = [
+    {
+      at: { x: c.x, y: 4, z: c.z + c.d / 2 },
+      normal: { x: 0, y: 0, z: 1 },
+      radius: 2.2,
+    },
+  ];
+  damage.update(c);
+  assert.ok(!front(model.intact) && !front(model.fractured));
+  assert.ok(right(model.intact));
+  const damaged = model.intact.children.map((m) => (m as T.Mesh).geometry);
+  let disposed = 0;
+  damaged.forEach((g, i) => {
+    if (g !== pristine[i]) g.addEventListener('dispose', () => disposed++);
+  });
+  damage.update(c);
+  assert.equal(disposed, 0);
+  c.breaches = [
+    ...c.breaches,
+    {
+      at: { x: c.x + c.w / 2, y: 4, z: c.z },
+      normal: { x: 1, y: 0, z: 0 },
+      radius: 2.2,
+    },
+  ];
+  damage.update(c);
+  assert.ok(disposed > 0);
+  assert.ok(!front(model.intact) && !right(model.intact));
+  c.health = 0;
+  damage.update(c);
+  assert.ok(!front(model.fractured) && !right(model.fractured));
+  damage.reset();
+  assert.ok(
+    front(model.intact) && front(model.fractured) && right(model.intact),
+  );
+  model.intact.children.forEach((m, i) =>
+    assert.equal((m as T.Mesh).geometry, pristine[i]),
+  );
+  art.dispose();
 });

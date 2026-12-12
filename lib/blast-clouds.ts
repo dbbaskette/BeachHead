@@ -58,6 +58,7 @@ const fragmentShader = /* glsl */ `
 `;
 
 const profiles = {
+  masonry: { life: 0.92, heat: 1.16, dust: 0.66, rise: 0.39 },
   fire: { life: 1.65, heat: 1.02, dust: 0, rise: 0.66 },
   earth: { life: 1.28, heat: 0.51, dust: 0.9, rise: 0.48 },
   spark: { life: 0.78, heat: 0.84, dust: 0.25, rise: 0.38 },

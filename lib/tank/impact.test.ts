@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { collapsePose, stepFragment } from './impact';
+import { COLLAPSE_SECONDS, collapsePose, stepFragment } from './impact';
 import { createTank, stepTank, emptyTankInput } from './simulation';
 void test('roof loses support before wall panels and drops under gravity without growing or folding', () => {
   const roof = collapsePose(0.4, 4, 8, 1),
@@ -46,7 +46,8 @@ void test('swept cover impact emits exact surface coordinates, material and one 
     c.y = 3;
     c.w = 6;
     c.d = 2;
-    c.health = 180;
+    c.health = 230;
+    let originalRadius = 0;
     let destroys = 0;
     for (let hit = 0; hit < 3; hit++) {
       s.shells.push({
@@ -72,7 +73,38 @@ void test('swept cover impact emits exact surface coordinates, material and one 
           if (e.kind === 'destroy') destroys++;
         }
       }
+      if (kind === 'house') {
+        assert.equal(c.breaches?.length, 1);
+        const hole = c.breaches![0];
+        assert.ok(Math.abs(hole.at.z + 9) < 1e-6);
+        if (hit === 0) originalRadius = hole.radius;
+        else assert.ok(hole.radius > originalRadius);
+      } else assert.equal(c.breaches, undefined);
     }
     assert.equal(destroys, 1);
+    assert.equal(
+      createTank().cover.find((v) => v.id === c.id)?.breaches,
+      undefined,
+    );
   }
+});
+
+void test('the nearest bay gives way first and every section settles before the ruin takes over', () => {
+  const near = collapsePose(0.55, 18, 8, 2, 1);
+  const far = collapsePose(0.55, 18, 8, 2, 26);
+  assert.ok(near.y < far.y && near.dx > 0);
+  assert.ok(far.y === 0);
+  assert.notEqual(near.yaw, collapsePose(0.55, 22, 8, 2, 1).yaw);
+  for (let i = 0; i < 30; i++) {
+    const fresh = collapsePose(0, i, 10, 3, 0);
+    assert.ok(fresh.visible && !fresh.dx && !fresh.dz && !fresh.sink);
+    assert.ok(!collapsePose(COLLAPSE_SECONDS, i, 10, 3, 31).visible);
+  }
+});
+
+void test('larger masonry fragments rest at their own half-height', () => {
+  const p = { x: 0, y: 1, z: 0, vx: 2, vy: 0, vz: 1 };
+  for (let i = 0; i < 120; i++) stepFragment(p, 1 / 60, 0.21);
+  assert.equal(p.y, 0.21);
+  assert.equal(p.vy, 0);
 });

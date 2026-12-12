@@ -23,6 +23,7 @@ import {
   RACKS,
   hardpoint,
   steerRelative,
+  settleFlight,
 } from './flight';
 import { AirArt, makeAirframe } from './art';
 import {
@@ -344,4 +345,25 @@ void test('one tap changes course once and the first boat crosses the natural dr
   for (let i = 0; i < 260; i++) stepAir(b);
   assert.equal(b.bombs, BOMBS_PER_PASS - 1);
   assert.ok(boat.health <= 0);
+});
+
+void test('level steering ignores vertical drift and eases to a stop without reversing', () => {
+  const b = startAirBattle();
+  for (let i = 0; i < 60; i++)
+    stepAir(b, { ...NEUTRAL, level: true, x: 0.8, y: 1 });
+  assert.equal(b.aircraft.position.y, CRUISE_ALTITUDE);
+  const start = b.aircraft.offset;
+  assert.ok(start > 20);
+  settleFlight(b, true);
+  for (let i = 0; i < 90; i++) {
+    const previous = b.aircraft.offset;
+    stepAir(b, { ...NEUTRAL, level: true });
+    assert.ok(b.aircraft.offset >= previous - 1e-6);
+  }
+  assert.ok(b.aircraft.offset - start < 5);
+  assert.ok(Math.abs(b.aircraft.lateralSpeed) < 0.02);
+  steerRelative(b, -45, 0);
+  const lane = b.aircraft.desiredOffset;
+  for (let i = 0; i < 120; i++) stepAir(b, { ...NEUTRAL, level: true });
+  assert.ok(Math.abs(b.aircraft.offset - lane) < 0.01);
 });

@@ -25,7 +25,8 @@ import {
 } from './simulation';
 import { SUPPLY, type Point } from './map';
 import { buildTerrain, roadDistance } from './terrain';
-import { collapsePose, stepFragment } from './impact';
+import { COLLAPSE_SECONDS, collapsePose, stepFragment } from './impact';
+import { HouseDamage } from './masonry';
 import { ParticleBuffer, scatter } from './particles';
 import { buildScenery, Flyover, PropField, SmokeColumns } from './scenery';
 
@@ -59,6 +60,7 @@ type Chip = {
   life: number;
   size: number;
   wood: boolean;
+  brick: boolean;
   tint: number;
   spin: number;
 };
@@ -86,6 +88,7 @@ type TankModel = ReturnType<typeof makeTank> & {
   blown: boolean;
 };
 
+const CLAY = [0xa54a31, 0xc5633f, 0x813b28, 0xb98463, 0xa65235, 0xd4b48f];
 const MAX_FRAGMENTS = 160;
 const MAX_TRACK_MARKS = 900;
 const TRACK_FADE_WINDOW = 120;
@@ -103,6 +106,7 @@ export class TankScene {
   private sky = makeSky();
   private player: TankModel;
   private tanks = new Map<number, TankModel>();
+  private damagedHouses = new Map<number, HouseDamage>();
   private covers = new Map<number, ReturnType<typeof makeCover>>();
   private enemies = new Map<number, ReturnType<typeof makeEnemy>>();
   private smoke: ParticleBuffer;
@@ -115,12 +119,16 @@ export class TankScene {
   private props: PropField;
   private post?: ReturnType<typeof createBloomComposer>;
   private fragments: T.InstancedMesh;
+  private bricks: T.InstancedMesh;
   private chips: Chip[] = [];
   private chipHead = 0;
   private scars: T.InstancedMesh;
   private scarSerial = 0;
   private scarOwners = new Map<number, number>();
-  private collapses = new Map<number, { start: number; pulse: number }>();
+  private collapses = new Map<
+    number,
+    { start: number; pulse: number; at: Point }
+  >();
   private coverStates = new Map<
     number,
     'intact' | 'collapsing' | 'collapsed'
@@ -456,6 +464,20 @@ export class TankScene {
       this.art.mat('#ffffff', 0.94),
       MAX_FRAGMENTS,
     );
+    const brickMaterial = this.art.mat('#ffffff', 0.95);
+    brickMaterial.map = this.art.stone.map;
+    brickMaterial.normalMap = this.art.stone.normalMap;
+    brickMaterial.color.multiplyScalar(1.5);
+    this.bricks = new T.InstancedMesh(
+      this.art.rounded,
+      brickMaterial,
+      MAX_FRAGMENTS,
+    );
+    this.bricks.frustumCulled = false;
+    this.bricks.castShadow = !this.touch;
+    this.bricks.receiveShadow = true;
+    this.bricks.instanceMatrix.setUsage(T.DynamicDrawUsage);
+    this.bricks.count = 0;
     this.fragments.castShadow = true;
     this.fragments.receiveShadow = true;
     this.fragments.setColorAt(0, new T.Color(0xffffff));
@@ -474,6 +496,7 @@ export class TankScene {
         life: 0,
         size: 0,
         wood: false,
+        brick: false,
         tint: 0,
         spin: 0,
       });
@@ -518,7 +541,7 @@ export class TankScene {
     );
     this.scars.count = 0;
     this.scars.frustumCulled = false;
-    this.scene.add(this.shells, this.fragments, this.scars);
+    this.scene.add(this.shells, this.fragments, this.bricks, this.scars);
     if (!touch) {
       this.post = createBloomComposer(this.renderer, this.scene, this.camera, {
         strength: 0.3,
@@ -712,6 +735,7 @@ export class TankScene {
     tint: number,
     wood = false,
     size = 0.12,
+    brick = false,
   ) {
     for (let i = 0; i < count; i++) {
       const p = this.chips[this.chipHead];
@@ -726,7 +750,16 @@ export class TankScene {
       p.life = 3.5 + this.r() * 2.5;
       p.size = size * (0.7 + this.r() * 1.1);
       p.wood = wood;
-      p.tint = tint;
+      p.brick = brick;
+      if (brick) {
+        p.x += this.j() * 0.65 + n.x * 0.7;
+        p.z += this.j() * 0.65 + n.z * 0.7;
+        p.y += this.j() * 0.55;
+        p.life += 2;
+        p.vx += n.x * 2.6;
+        p.vz += n.z * 2.6;
+      }
+      p.tint = brick ? CLAY[Math.floor(this.r() * CLAY.length)] : tint;
       p.spin = this.r() * 6;
     }
   }
@@ -998,7 +1031,19 @@ export class TankScene {
     this.hullRock = 1;
     this.shake = Math.max(this.shake, 0.5);
   }
-  private impact(e: TankEvent) {
+  private masonryBurst(e: TankEvent) {
+    const { x, y, z } = e.at;
+    const n = e.normal ?? UP;
+    const fx = x + n.x * 1.15,
+      fy = y + n.y * 1.15,
+      fz = z + n.z * 1.15;
+    this.blasts.emit(fx, fy, fz, 7.2, 'masonry');
+    this.flame(fx, fy, fz, n.x * 2, 1, n.z * 2, 0.18, 4.8, 6, 1.45);
+    this.light(fx, fy, fz, 310);
+    this.sparks(this.touch ? 12 : 19, fx, fy, fz, n, 10);
+    this.chip(this.touch ? 22 : 34, x, y, z, n, 7, 0, false, 0.53, true);
+  }
+  private impact(e: TankEvent, breached = false) {
     const n = e.normal ?? UP,
       { x, y, z } = e.at,
       surface = e.surface ?? 'metal';
@@ -1124,14 +1169,17 @@ export class TankScene {
           1.8,
           0.25,
         );
-      this.blasts.emit(
-        x + n.x * 0.4,
-        y + n.y * 0.4,
-        z + n.z * 0.4,
-        4.4,
-        wood ? 'spark' : 'earth',
-      );
-      this.sparks(5, x, y, z, n, 6);
+      if (surface === 'masonry') this.masonryBurst(e);
+      else {
+        this.blasts.emit(
+          x + n.x * 0.4,
+          y + n.y * 0.4,
+          z + n.z * 0.4,
+          4.4,
+          wood ? 'spark' : 'earth',
+        );
+        this.sparks(5, x, y, z, n, 6);
+      }
       this.chip(
         lite ? 6 : 13,
         x,
@@ -1143,7 +1191,8 @@ export class TankScene {
         wood,
         wood ? 0.1 : 0.15,
       );
-      if (surface !== 'soft') this.scar(e, n, 1.7);
+      if (surface !== 'soft' && !breached)
+        this.scar(e, n, surface === 'masonry' ? 3.2 : 1.7);
       this.light(x + n.x * 0.6, y + 0.6, z + n.z * 0.6, 60);
     }
     this.rumble(x, z, 0.28, 90);
@@ -1160,9 +1209,10 @@ export class TankScene {
           this.scarOwners.delete(slot);
         }
       this.scars.instanceMatrix.needsUpdate = true;
+      if (e.surface === 'masonry') this.masonryBurst(e);
       if (c?.kind === 'house') {
-        this.collapses.set(e.coverId, { start: s.time, pulse: -1 });
-        this.explode(x, y, z, 1.3, 0xa69b81);
+        this.collapses.set(e.coverId, { start: s.time, pulse: -1, at: e.at });
+        this.ring(TINT.masonry, x, z, this.touch ? 9 : 15, 8, 1.8, 0.5);
         this.rumble(c.x, c.z, 0.9, 160);
       } else {
         // Garden walls and fences burst apart along the line of the blow.
@@ -1380,7 +1430,11 @@ export class TankScene {
         this.muzzle(e, s);
         break;
       case 'impact':
-        this.impact(e);
+        this.impact(
+          e,
+          !e.normal?.y &&
+            !!s.cover.find((c) => c.id === e.coverId)?.breaches?.length,
+        );
         break;
       case 'destroy':
         this.destroy(e, s);
@@ -1810,22 +1864,44 @@ export class TankScene {
       : this.hullRock * 0.04 * Math.sin(s.turret - s.yaw);
     for (const c of s.cover) {
       const m = this.covers.get(c.id)!;
+      if (c.breaches?.length) {
+        let damage = this.damagedHouses.get(c.id);
+        if (!damage) {
+          damage = new HouseDamage(m, this.art);
+          this.damagedHouses.set(c.id, damage);
+        }
+        damage.update(c);
+      }
       const collapse = this.collapses.get(c.id);
       const age = collapse ? s.time - collapse.start : 99;
       m.intact.visible = c.health > 0;
-      m.fractured.visible = c.health <= 0 && c.kind === 'house' && age < 2.1;
-      m.ruin.visible = c.health <= 0;
+      m.fractured.visible =
+        c.health <= 0 && c.kind === 'house' && age < COLLAPSE_SECONDS;
+      m.ruin.visible = c.health <= 0 && age > 0.45;
       if (c.kind === 'house' && c.health <= 0 && collapse) {
         const coverState = this.coverStates.get(c.id);
-        if (age < 2.1 || coverState !== 'collapsed') {
-          const poseAge = Math.min(2.1, age);
+        if (age < COLLAPSE_SECONDS || coverState !== 'collapsed') {
+          const poseAge = Math.min(COLLAPSE_SECONDS, age);
           for (let index = 0; index < m.collapseParts.length; index++) {
             const part = m.collapseParts[index];
-            const pose = collapsePose(poseAge, index, c.h, c.id);
-            part.position.y = (index >= 4 ? c.h : 0) + pose.y;
-            part.rotation.set(pose.x, 0, pose.z);
+            const base = m.origins[index];
+            const distance = Math.hypot(
+              c.x + base.x - collapse.at.x,
+              c.z + base.z - collapse.at.z,
+            );
+            const pose = collapsePose(poseAge, index, c.h, c.id, distance);
+            part.visible = pose.visible;
+            part.position.set(
+              base.x + pose.dx,
+              base.y + pose.y - pose.sink,
+              base.z + pose.dz,
+            );
+            part.rotation.set(pose.x, pose.yaw, pose.z);
           }
-          this.coverStates.set(c.id, age < 2.1 ? 'collapsing' : 'collapsed');
+          this.coverStates.set(
+            c.id,
+            age < COLLAPSE_SECONDS ? 'collapsing' : 'collapsed',
+          );
         }
         const pulse = Math.floor(age / 0.35);
         if (pulse !== collapse.pulse && age < 2.5) {
@@ -1837,7 +1913,7 @@ export class TankScene {
             this.puff(
               i % 3 ? TINT.masonry : TINT.grey,
               c.x + Math.sin(angle) * c.w * 0.45,
-              0.4 + (pulse < 2 ? this.r() * c.h * 0.6 : 0),
+              0.4 + (pulse < 4 ? this.r() * c.h * (0.8 - pulse * 0.18) : 0),
               c.z + Math.cos(angle) * c.d * 0.45,
               Math.sin(angle) * (2.5 + pulse * 1.3),
               0.9 + this.r() * 1.6,
@@ -1850,24 +1926,32 @@ export class TankScene {
               0.12,
             );
           }
-          if (pulse > 0 && pulse < 5)
+          if (pulse > 0 && pulse < 5) {
+            const n =
+              Math.abs(c.x - collapse.at.x) / c.w >
+              Math.abs(c.z - collapse.at.z) / c.d
+                ? { x: Math.sign(collapse.at.x - c.x), y: 0, z: 0 }
+                : { x: 0, y: 0, z: Math.sign(collapse.at.z - c.z) };
             this.chip(
-              this.touch ? 6 : 12,
-              c.x + this.j() * c.w * 0.4,
-              1 + this.r() * c.h * 0.5,
-              c.z + this.j() * c.d * 0.4,
-              UP,
-              5,
-              pulse % 2 ? 0xa69b81 : 0x7a5a48,
+              this.touch ? 8 : 14,
+              c.x + c.w * (n.x ? n.x * 0.5 : this.j() * 0.44),
+              c.h * (0.96 - pulse * 0.19),
+              c.z + c.d * (n.z ? n.z * 0.5 : this.j() * 0.44),
+              n,
+              3.4,
+              0,
               false,
-              0.22,
+              0.51,
+              true,
             );
+          }
           this.rumble(c.x, c.z, 0.45, 150);
         }
       } else if (c.health > 0 && this.coverStates.get(c.id) !== 'intact') {
         for (let index = 0; index < m.collapseParts.length; index++) {
           const part = m.collapseParts[index];
-          part.position.y = index >= 4 ? c.h : 0;
+          part.visible = true;
+          part.position.copy(m.origins[index]);
           part.rotation.set(0, 0, 0);
         }
         this.coverStates.set(c.id, 'intact');
@@ -1933,33 +2017,42 @@ export class TankScene {
     if (this.flyover.update(dt, s.x, s.z)) this.onFlyover?.();
     this.poseCamera(s, zoom, reduced, dt);
 
-    let solidWrite = 0;
-    const prevSolid = this.fragments.count;
+    this.fragments.count = 0;
+    this.bricks.count = 0;
     for (let i = 0; i < MAX_FRAGMENTS; i++) {
       const p = this.chips[i];
       if (p.age >= p.life) continue;
       p.age += dt;
       if (p.age >= p.life) continue;
-      stepFragment(p, dt);
-      if (p.y > 0.09 || Math.abs(p.vx) + Math.abs(p.vz) > 0.3) p.spin += dt;
+      const floor = p.brick ? 0.23 * p.size : 0.08;
+      stepFragment(p, dt, floor);
+      if (p.y > floor + 0.01 || Math.abs(p.vx) + Math.abs(p.vz) > 0.3)
+        p.spin += dt;
       const fade = Math.max(0, Math.min(1, (p.life - p.age) / 0.6));
       const size = p.size * fade;
       this.object.position.set(p.x, Math.max(0.05, p.y), p.z);
-      this.object.rotation.set(p.spin * 3.1, p.spin * 2.3, p.spin * 1.7);
-      this.object.scale.set(
-        size * (p.wood ? 0.45 : 1),
-        size * (p.wood ? 2.6 : 1),
-        size,
+      const tumble = p.brick ? Math.min(1, (p.y - floor) * 3) : 1;
+      this.object.rotation.set(
+        p.brick ? Math.sin(p.spin * 4) * 2 * tumble : p.spin * 3.1,
+        p.spin * 2.3,
+        p.brick ? Math.cos(p.spin * 3) * 2 * tumble : p.spin * 1.7,
       );
+      if (p.brick) this.object.scale.set(size, size * 0.46, size * 0.56);
+      else
+        this.object.scale.set(
+          size * (p.wood ? 0.45 : 1),
+          size * (p.wood ? 2.6 : 1),
+          size,
+        );
       this.object.updateMatrix();
-      this.fragments.setMatrixAt(solidWrite, this.object.matrix);
-      this.fragments.setColorAt(solidWrite++, this.color.setHex(p.tint));
+      const mesh = p.brick ? this.bricks : this.fragments;
+      mesh.setMatrixAt(mesh.count, this.object.matrix);
+      mesh.setColorAt(mesh.count++, this.color.setHex(p.tint));
     }
-    this.fragments.count = solidWrite;
-    if (solidWrite > 0 || prevSolid > 0) {
-      this.fragments.instanceMatrix.needsUpdate = true;
-      if (this.fragments.instanceColor)
-        this.fragments.instanceColor.needsUpdate = true;
+    for (const mesh of [this.fragments, this.bricks]) {
+      if (!mesh.count) continue;
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     }
 
     const flames = this.fire.update(dt, this.firePool);
@@ -2064,7 +2157,11 @@ export class TankScene {
     return {
       draws: this.renderer.info.render.calls,
       triangles: this.renderer.info.render.triangles,
-      particles: this.smoke.alive + this.fire.alive + this.fragments.count,
+      particles:
+        this.smoke.alive +
+        this.fire.alive +
+        this.fragments.count +
+        this.bricks.count,
       marks: this.scars.count,
       geometries: this.renderer.info.memory.geometries,
       textures: this.renderer.info.memory.textures,
@@ -2080,6 +2177,7 @@ export class TankScene {
     this.firePool.clear();
     this.tracers.clear();
     this.fragments.count = 0;
+    this.bricks.count = 0;
     this.flashLight.intensity = 0;
     this.fireLight.intensity = 0;
     this.burns.length = 0;
@@ -2091,7 +2189,10 @@ export class TankScene {
       model.lastDist = NaN;
       this.setWrecked(model, false);
     }
-    if (s) this.props.reset(s.props);
+    if (s) {
+      this.props.reset(s.props);
+      for (const damage of this.damagedHouses.values()) damage.reset();
+    }
     this.flyover.reset();
     this.scarOwners.clear();
     this.scarSerial = 0;
@@ -2128,6 +2229,7 @@ export class TankScene {
     this.sky.geometry.dispose();
     (this.sky.material as T.Material).dispose();
     this.env.dispose();
+    for (const damage of this.damagedHouses.values()) damage.reset();
     this.art.dispose();
     this.renderer.dispose();
     this.renderer.forceContextLoss();

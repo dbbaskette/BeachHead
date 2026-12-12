@@ -53,6 +53,7 @@ export type FlakShot = {
   fuse: number;
 };
 export type AirInput = {
+  level?: boolean;
   x: number;
   y: number;
   fire: boolean;

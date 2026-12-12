@@ -86,7 +86,7 @@ Command a Sherman through a compact Normandy village after the cliff guns fall. 
 
 **Desktop:** WASD drives/steers independently of the turret. Mouse or arrows aim; click / Space fires; Q switches cannon/MG; R repairs damaged components while stationary; Z or right-click zooms, C centers the turret, M shows the route map, and Esc pauses. The repair button also starts a cancellable repair. **Mobile:** left pad drives, right pad or a battlefield swipe aims, and the separate Fire button shoots. Dragging on Fire also aims, so one thumb can aim/fire while the other drives. Switch and Repair buttons stay beside the pads.
 
-Frontal armor reduces damage; a rocket into the flank or rear can break a track, which leaves the tank limping at reduced speed, and enemy tank hits can slow the turret. Repairs take 3.5 seconds and movement or firing interrupts them. The mission ends with a scored debrief and a medal. Buildings become rubble, tracks and road wheels animate, and recoil, dust, muzzle flashes and wreck smoke respond to combat. No enemy health labels appear in the field of view. Choose Stage 6 directly or continue from a Stage 5 victory.
+Frontal armor reduces damage; a rocket into the flank or rear can break a track, which leaves the tank limping at reduced speed, and enemy tank hits can slow the turret. Repairs take 3.5 seconds and movement or firing interrupts them. The mission ends with a scored debrief and a medal. Hits tear openings in house walls, exposing brickwork and leaving rubble below. Repeated hits widen the damage until the house collapses. Tracks and road wheels animate, and recoil, dust, muzzle flashes and wreck smoke respond to combat. No enemy health labels appear in the field of view. Choose Stage 6 directly or continue from a Stage 5 victory.
 
 [Implementation and verification notes](docs/stage-6-breakout.md).
 
@@ -110,15 +110,15 @@ The amber ring previews where a bomb released now would land. Each bomb carries 
 | --- | --- | --- | --- |
 | Aim / fly | Mouse; WASD / arrows | Move the mouse or use WASD / arrows to steer | Mouse; WASD / arrows |
 | Fire guns | Hold left mouse or Space | Hold left mouse or **F** | Hold left mouse or Space |
-| Range / altitude | Mouse wheel; W/S | Automatic cruise height | Mouse wheel; W/S |
-| Fine control | Shift / right mouse | Aim assist near targets | Small pointer movements |
+| Range / altitude | Mouse wheel; W/S | W/S or up/down arrows | Mouse wheel; W/S |
+| Fine control | Shift / right mouse | Hold Shift for smaller adjustments | Small pointer movements |
 | Special actions | Z: optic · Tab: target | **Space / right click: drop one bomb** · C: chase / cockpit view | G: grenade · V: air support |
 | Pause | Escape / pause button | Escape / pause button | Escape / pause button |
 | Leave the mission | Main menu / pause menu | Main menu / pause menu | Main menu / pause menu |
 
 All stages have visible controls, mute and reduced-motion support. Leaving the tab pauses combat. Focused buttons retain normal keyboard behavior.
 
-**Phones and tablets:** the game automatically switches to touch controls with a clear central view. In Stage 1, gently move and hold the left pad to aim; hold Fire to shoot again after reloading, tap the target readout to cycle ships, and tap the optic for a closer view. In Stage 3, drag the view or use the Fly pad to steer. Tap the water to change course once. Hold Strafe to fire and release to stop. Tap Bomb to drop one bomb when the green **DROP** cue appears. Pause opens the route back to the menu. In Stage 4, swipe the left pad to aim: the sight stops when your thumb stops. Lift and swipe again to keep moving. Hold Fire with your other thumb, use short bursts, and tap the grenade / air-support buttons beside the controls (above them in portrait). Both thumbs work independently, and dragging the battlefield also adjusts aim without firing.
+**Phones and tablets:** the game automatically switches to touch controls with a clear central view. In Stage 1, gently move and hold the left pad to aim; hold Fire to shoot again after reloading, tap the target readout to cycle ships, and tap the optic for a closer view. In Stage 3, **Level flight** keeps your altitude steady while you steer left or right with the pad. Swipe to adjust your course or tap the water to pick a lane. Turn off Level flight in Pause for two-axis control. Hold Strafe to fire. When the approach countdown ends, touch **Bomb** once per release. You can keep steering with your other thumb. The gold marker follows the newest bomb while it is visible, and the top readout confirms release and impact. In Stage 4, swipe the left pad to aim: the sight stops when your thumb stops. Lift and swipe again to keep moving. Hold Fire with your other thumb, use short bursts, and tap the grenade / air-support buttons beside the controls (above them in portrait). Both thumbs work independently, and dragging the battlefield also adjusts aim without firing.
 
 Portrait and landscape are supported; landscape offers the widest view. Menus scroll on small screens, controls respect screen notches, and rotating or leaving the app pauses combat. Mobile rendering uses a lower pixel-density cap and shadow resolution. Device performance and touch feel still depend on the browser and hardware.
 

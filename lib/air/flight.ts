@@ -98,8 +98,14 @@ export function steerToLane(b: AirBattle, worldX: number) {
     CORRIDOR,
   );
 }
-export function settleFlight(b: AirBattle) {
-  b.aircraft.desiredOffset = b.aircraft.offset;
+export function settleFlight(b: AirBattle, level = false) {
+  const f = b.aircraft;
+  // Leave room for a short, critically damped coast when the pad centers.
+  f.desiredOffset = clamp(
+    f.offset + (level ? f.lateralSpeed / 8 : 0),
+    -CORRIDOR,
+    CORRIDOR,
+  );
   b.aircraft.desiredAltitude = b.aircraft.position.y;
 }
 export function fly(b: AirBattle, input: AirInput, dt: number) {
@@ -123,18 +129,32 @@ export function fly(b: AirBattle, input: AirInput, dt: number) {
   }
   if (b.phase !== 'exit') {
     f.desiredOffset = clamp(
-      f.desiredOffset + clamp(input.x, -1, 1) * 65 * dt,
+      input.level && input.x
+        ? f.offset + clamp(input.x, -1, 1) * 10
+        : f.desiredOffset + clamp(input.x, -1, 1) * 65 * dt,
       -CORRIDOR,
       CORRIDOR,
     );
     f.desiredAltitude = clamp(
-      f.desiredAltitude + clamp(input.y, -1, 1) * 24 * dt,
+      input.level
+        ? f.desiredAltitude
+        : f.desiredAltitude + clamp(input.y, -1, 1) * 24 * dt,
       MIN_ALTITUDE,
       MAX_ALTITUDE,
     );
   }
-  const desired = clamp((f.desiredOffset - f.offset) * 2.4, -45, 45);
-  f.lateralSpeed = mix(f.lateralSpeed, desired, 1 - Math.exp(-dt * 5));
+  // A level thumb pad requests a speed directly. Ease out on release without
+  // banking back toward the point where the player lifted their thumb.
+  const desired = clamp(
+    (f.desiredOffset - f.offset) * (input.level ? 4 : 2.4),
+    -45,
+    45,
+  );
+  f.lateralSpeed = mix(
+    f.lateralSpeed,
+    desired,
+    1 - Math.exp(-dt * (input.level ? 16 : 5)),
+  );
   const vy = clamp((f.desiredAltitude - f.position.y) * 2, -20, 20);
   f.offset = clamp(f.offset + f.lateralSpeed * dt, -CORRIDOR, CORRIDOR);
   f.position.x = CENTERS[b.pass] + Math.cos(route) * f.offset;

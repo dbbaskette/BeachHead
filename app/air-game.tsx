@@ -25,6 +25,7 @@ import {
   steerToLane,
   steerRelative,
   settleFlight,
+  APPROACH_SECONDS,
   BOMBS_PER_PASS,
   passSeconds,
 } from '@/lib/air/flight';
@@ -47,7 +48,8 @@ const names: Record<TargetKind, string> = {
 type Kill = { id: number; label: string; score: number; streak: number };
 
 const passes = ['Across the bay', 'Along the beach', 'Break the landing'];
-function snapshot(b: AirBattle) {
+function snapshot(b: AirBattle, notice = { text: '', until: 0 }) {
+  const falling = b.projectiles.filter((p) => p.kind === 'bomb').length;
   return {
     status: b.status,
     phase: b.phase,
@@ -62,6 +64,16 @@ function snapshot(b: AirBattle) {
     health: Math.ceil(b.health),
     bombs: b.bombs,
     cycling: b.bombCooldown > 0,
+    approach:
+      b.phase === 'approach'
+        ? Math.max(1, Math.ceil(APPROACH_SECONDS - b.phaseTime))
+        : 0,
+    drop:
+      b.time < notice.until
+        ? notice.text
+        : falling
+          ? `${falling} ${falling === 1 ? 'bomb' : 'bombs'} falling`
+          : '',
     heat: Math.round(b.heat),
     hot: b.overheated,
     flak: b.flak.length > 0,
@@ -92,6 +104,7 @@ export default function AirGame({
 }) {
   const host = useRef<HTMLDivElement>(null),
     root = useRef<HTMLElement>(null),
+    fallingBomb = useRef<HTMLDivElement>(null),
     gunSight = useRef<HTMLDivElement>(null),
     bombSight = useRef<HTMLDivElement>(null);
   const battle = useRef(createAirBattle()),
@@ -103,6 +116,7 @@ export default function AirGame({
     damageFlash = useRef<HTMLDivElement>(null);
   const mouse = useRef<{ x: number; y: number } | null>(null),
     dragOrigin = useRef<{ x: number; y: number; moved: boolean } | null>(null),
+    notice = useRef({ text: '', until: 0 }),
     dragOffset = useRef({ x: 0, y: 0 }),
     killId = useRef(0);
   const [view, setView] = useState<AirView>('chase'),
@@ -113,12 +127,17 @@ export default function AirGame({
     [diagnostics, setDiagnostics] = useState('');
   const { muted, reducedMotion: steady } = useSettings();
   const touch = useTouchLayout();
+  const [level, setLevel] = useState(true);
+  const levelFlight = useRef(false);
+  useEffect(() => {
+    levelFlight.current = touch && level;
+  }, [touch, level]);
   const touchFiring = useRef(new TouchHold());
   const wakeRef = useRef<() => void>(() => {});
   const redrawRef = useRef<() => void>(() => {});
   const lastHudRef = useRef<ReturnType<typeof snapshot> | null>(null);
   const publish = () => {
-    const next = snapshot(battle.current);
+    const next = snapshot(battle.current, notice.current);
     if (lastHudRef.current && shallowEqual(lastHudRef.current, next)) return;
     lastHudRef.current = next;
     setHud(next);
@@ -146,6 +165,7 @@ export default function AirGame({
   };
   const start = () => {
     resetInput();
+    notice.current = { text: '', until: 0 };
     setKills([]);
     battle.current = startAirBattle();
     scene.current?.reset();
@@ -166,7 +186,6 @@ export default function AirGame({
       last = 0,
       hudTime = 0,
       accumulator = 0,
-      bombQueued = false,
       lockedOn: string | null = null;
     const input = controls.current;
     const debug = new URLSearchParams(window.location.search).has(
@@ -240,6 +259,8 @@ export default function AirGame({
           const redraw = () => {
             if (cancelled || !scene.current || frame) return;
             scene.current.render(battle.current, 0, reduced.current, 0);
+            if (fallingBomb.current)
+              fallingBomb.current.style.visibility = 'hidden';
             if (gunSight.current) gunSight.current.style.visibility = 'hidden';
             if (bombSight.current)
               bombSight.current.style.visibility = 'hidden';
@@ -252,22 +273,37 @@ export default function AirGame({
             const b = battle.current;
             const before = b.status;
             if (b.status === 'playing') {
-              const sample = controls.current.sample();
-              if (sample.bomb) bombQueued = true;
               accumulator += dt;
               while (accumulator >= 1 / 60) {
+                const sample = controls.current.sample();
                 const events = stepAir(b, {
+                  level: levelFlight.current && !sample.y,
                   x: sample.x + dragOffset.current.x,
                   y: sample.y + dragOffset.current.y,
                   fire: touchFiring.current.sample() || sample.fire,
-                  bomb: bombQueued,
+                  bomb: sample.bomb,
                 });
-                bombQueued = false;
                 for (const event of events) {
                   scene.current?.event(event);
                   audio.current?.event(event, b);
-                  // Physical keys may stay held but the touch pads remount for each phase.
+                  if (event.type === 'bomb-release') {
+                    notice.current = {
+                      text: 'Bomb away',
+                      until: b.time + 0.85,
+                    };
+                    publish();
+                  } else if (event.type === 'impact' && event.bomb) {
+                    notice.current = {
+                      text: event.water ? 'Splash' : 'Impact',
+                      until: b.time + 1,
+                    };
+                    publish();
+                  }
                   if (event.type === 'phase') {
+                    publish();
+                    // Keep the steering finger captured as the approach countdown ends.
+                    if (b.phase === 'attack' && b.pass === 0) continue;
+                    controls.current.pad = { x: 0, y: 0 };
                     touchFiring.current.clear();
                     drag.current.clear();
                     dragOrigin.current = null;
@@ -320,6 +356,11 @@ export default function AirGame({
             lockedOn = lock;
             for (const [element, point, on] of [
               [gunSight.current, scene.current?.gun, false],
+              [
+                fallingBomb.current,
+                b.projectiles.findLast((p) => p.kind === 'bomb')?.position,
+                false,
+              ],
               [bombSight.current, scene.current?.bomb, lock !== null],
             ] as const) {
               if (!element) continue;
@@ -422,21 +463,50 @@ export default function AirGame({
     paused = hud.status === 'paused',
     finished = hud.status === 'won' || hud.status === 'lost',
     attack = playing && hud.phase === 'attack';
+  const bombState = hud.approach
+    ? `In ${hud.approach}s`
+    : hud.phase === 'turn'
+      ? 'Turning'
+      : hud.phase === 'exit'
+        ? 'Exit'
+        : hud.cycling
+          ? 'Away'
+          : !hud.bombs
+            ? 'Empty'
+            : '';
+  const bombButton = {
+    disabled: !attack || !!bombState,
+    'aria-label': bombState
+      ? `Bombs · ${bombState}`
+      : `Release bomb, ${hud.bombs} remaining`,
+    onContextMenu: (e: React.MouseEvent) => e.preventDefault(),
+    onPointerDown: (e: React.PointerEvent) => {
+      if (e.button !== 0 || !attack || bombState) return;
+      e.preventDefault();
+      controls.current.bomb();
+    },
+    // Keyboard and assistive activations have no preceding pointer down.
+    onClick: (e: React.MouseEvent) => {
+      if (e.detail === 0) controls.current.bomb();
+    },
+  };
   const move = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!playing) return;
     const rect = e.currentTarget.getBoundingClientRect();
     if (e.pointerType === 'touch') {
-      // Any finger on the sky is a stick centered where it landed.
-      if (
-        drag.current.move(e.pointerId, e.clientX, e.clientY) &&
-        dragOrigin.current
-      ) {
+      const delta = drag.current.move(e.pointerId, e.clientX, e.clientY);
+      if (delta && dragOrigin.current) {
         const dx = e.clientX - dragOrigin.current.x;
         const dy = dragOrigin.current.y - e.clientY;
         if (!dragOrigin.current.moved) {
           if (Math.hypot(dx, dy) < 6) return;
           dragOrigin.current.moved = true;
           settleFlight(battle.current);
+        }
+        if (level) {
+          // Swipe to pick a lane. Holding a finger still never adds more steering.
+          steerRelative(battle.current, delta.x * touchGain() * 0.55, 0);
+          return;
         }
         const reach = (Math.min(rect.width, rect.height) * 0.2) / touchGain();
         dragOffset.current = { x: dx / reach, y: dy / reach };
@@ -455,8 +525,9 @@ export default function AirGame({
   };
   const endDrag = (id: number, tap?: React.PointerEvent<HTMLDivElement>) => {
     if (!drag.current.end(id)) return;
-    if (dragOrigin.current?.moved) settleFlight(battle.current);
-    else if (tap && scene.current) {
+    if (dragOrigin.current?.moved) {
+      if (!level || !tap) settleFlight(battle.current);
+    } else if (tap && scene.current) {
       const rect = tap.currentTarget.getBoundingClientRect();
       const point = scene.current.pick(
         ((tap.clientX - rect.left) * 2) / rect.width - 1,
@@ -583,6 +654,7 @@ export default function AirGame({
           )}
         </nav>
       </header>
+      <div ref={fallingBomb} className="air-falling" aria-hidden="true" />
       <div ref={gunSight} className="air-gun-sight" aria-hidden="true">
         <i />
         <i />
@@ -646,7 +718,7 @@ export default function AirGame({
                 <dt>Fly</dt>
                 <dd>
                   {touch
-                    ? 'Steer with the pad or drag. Tap the water to change course.'
+                    ? 'Steer left or right. Swipe or tap to set a course. Change altitude controls in Pause.'
                     : 'Move the mouse or use WASD / arrows to steer the plane'}
                 </dd>
               </div>
@@ -698,20 +770,21 @@ export default function AirGame({
       )}
       {playing && (
         <>
-          <p className="air-objective">
-            {hud.commandDestroyed
-              ? 'Command transport destroyed — survive the exit'
-              : hud.phase === 'approach'
-                ? 'Approach · steer the plane to line up your pass'
-                : hud.phase === 'turn'
-                  ? 'Racks reloaded · lining up the next pass'
-                  : hud.phase === 'exit'
-                    ? 'Pulling clear · resolving your last bombs'
-                    : hud.pass === 0
-                      ? 'Strafe and bomb the landing craft'
-                      : hud.pass === 1
-                        ? 'Silence the flak and burn the supplies'
-                        : 'Sink the striped command transport'}
+          <p className={`air-objective ${hud.drop ? 'air-drop-status' : ''}`}>
+            {hud.drop ||
+              (hud.commandDestroyed
+                ? 'Command transport destroyed — survive the exit'
+                : hud.phase === 'approach'
+                  ? 'Approach · steer the plane to line up your pass'
+                  : hud.phase === 'turn'
+                    ? 'Racks reloaded · lining up the next pass'
+                    : hud.phase === 'exit'
+                      ? 'Pulling clear · resolving your last bombs'
+                      : hud.pass === 0
+                        ? 'Strafe and bomb the landing craft'
+                        : hud.pass === 1
+                          ? 'Silence the flak and burn the supplies'
+                          : 'Sink the striped command transport')}
           </p>
           {hud.command >= 0 && !hud.commandDestroyed && (
             <div className="air-boss" aria-label="Command transport hull">
@@ -740,13 +813,14 @@ export default function AirGame({
           {touch ? (
             <>
               <TouchControls
-                key={hud.phase}
-                aimLabel="Fly"
+                key={hud.phase === 'approach' ? 'attack' : hud.phase}
+                horizontal={level}
+                aimLabel={level ? 'Steer' : 'Fly'}
                 aimAriaLabel="Flight control pad"
                 onAim={(axis) => {
                   const pad = controls.current.pad;
                   if (!!(axis.x || axis.y) !== !!(pad.x || pad.y))
-                    settleFlight(battle.current);
+                    settleFlight(battle.current, level);
                   controls.current.pad = { x: axis.x, y: -axis.y };
                 }}
                 onFire={(held) => touchFiring.current.set(held)}
@@ -777,15 +851,10 @@ export default function AirGame({
                   value={hud.heat}
                 />
               </TouchControls>
-              <button
-                className="air-bomb-button"
-                aria-label={`Release bomb, ${hud.bombs} remaining`}
-                disabled={!attack || hud.bombs === 0 || hud.cycling}
-                onClick={() => controls.current.bomb()}
-              >
+              <button className="air-bomb-button" {...bombButton}>
                 <Bomb />
                 <span>
-                  {hud.cycling ? 'Away' : 'Bomb'} <b>{hud.bombs}</b>
+                  {bombState || 'Bomb'} {!bombState && <b>{hud.bombs}</b>}
                 </span>
               </button>
             </>
@@ -818,19 +887,14 @@ export default function AirGame({
                     value={hud.heat}
                   />
                 </div>
-                <button
-                  className="air-bomb-button"
-                  aria-label={`Release bomb, ${hud.bombs} remaining`}
-                  disabled={!attack || hud.bombs === 0 || hud.cycling}
-                  onClick={() => controls.current.bomb()}
-                >
+                <button className="air-bomb-button" {...bombButton}>
                   <span className="air-pips" aria-hidden="true">
                     {Array.from({ length: BOMBS_PER_PASS }, (_, i) => (
                       <i key={i} className={i < hud.bombs ? 'on' : ''} />
                     ))}
                   </span>
                   <span>
-                    Bombs <b>{hud.bombs}</b>
+                    {bombState || 'Bombs'} {!bombState && <b>{hud.bombs}</b>}
                     <small>Space / right click</small>
                   </span>
                 </button>
@@ -891,6 +955,14 @@ export default function AirGame({
             )}
             {touch && hud.status === 'paused' && (
               <div>
+                <label className="air-level">
+                  <input
+                    type="checkbox"
+                    checked={level}
+                    onChange={(e) => setLevel(e.target.checked)}
+                  />
+                  Level flight · steer left and right only
+                </label>
                 <TouchResponsePicker />
               </div>
             )}
