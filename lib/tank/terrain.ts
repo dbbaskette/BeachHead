@@ -76,6 +76,41 @@ function paving(a: TankArt) {
   return texture;
 }
 
+/** Bake soft contact shading into one village-sized mask, including on phones. */
+function villageShade(a: TankArt, cover: Cover[]) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 1024;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.scale(2, 2);
+  ctx.translate(128, 424);
+  ctx.fillStyle = '#000';
+  for (const c of cover) {
+    if (c.kind === 'fence' || c.kind === 'wall') continue;
+    const spread = Math.min(5, c.h * 0.6);
+    // Leave a soft base under the footprint even when a house becomes rubble.
+    for (let i = 1; i <= 8; i++) {
+      const r = (i * spread) / 8;
+      ctx.globalAlpha = 0.12;
+      ctx.beginPath();
+      ctx.roundRect(
+        c.x - c.w / 2 - r,
+        c.z - c.d / 2 - r,
+        c.w + 2 * r,
+        c.d + 2 * r,
+        r,
+      );
+      ctx.fill();
+    }
+  }
+  const mask = new T.CanvasTexture(canvas);
+  mask.flipY = false;
+  a.textures.add(mask);
+  return mask;
+}
+
 const GROUND_BANDS: ReadonlyArray<readonly [number, number, number]> = [
   [-750, -390, 60],
   [-390, -320, 18],
@@ -100,7 +135,11 @@ export function buildTerrain(
   ground.map.repeat.set(200, 200);
   ground.normalMap.repeat.copy(ground.map.repeat);
   const stone = paving(a);
+  const shade = villageShade(a, cover);
+  const hull = new T.Vector4();
   ground.onBeforeCompile = (shader) => {
+    shader.uniforms.shadeMap = { value: shade };
+    shader.uniforms.hull = { value: hull };
     shader.uniforms.paving = { value: stone };
     shader.uniforms.craters = {
       value: CRATERS.map(([x, z, r]) => new T.Vector3(x, z, r)),
@@ -113,7 +152,8 @@ export function buildTerrain(
     shader.fragmentShader =
       `
       varying vec2 terrainXZ;
-      uniform sampler2D paving;
+      uniform sampler2D paving, shadeMap;
+      uniform vec4 hull;
       uniform vec3 craters[${CRATERS.length}];
       float thash(vec2 p) { return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
       float tnoise(vec2 p) {
@@ -154,19 +194,24 @@ export function buildTerrain(
       sown*=mix(.66,1.0,smoothstep(0.0,2.4,border));
       vec3 grass=mix(pasture,sown,fields);
       vec3 earth=mix(vec3(.15,.12,.078),vec3(.31,.265,.17),grain);
-      vec3 stones=texture2D(paving,p*.42).rgb;
-      stones*=mix(.68,1.0,broad);
+      vec2 pavingUV=p*.355+vec2(grain,broad)*.034;
+      vec3 stones=texture2D(paving,pavingUV).rgb;
+      stones*=mix(vec3(.51,.48,.43),vec3(1.0,.97,.91),broad);
+      stones*=mix(vec3(.75),soil*1.8,.42);
       vec3 base=mix(grass,earth,road);
       base*=mix(vec3(.8),soil*1.6,.55);
       // Years of carts and a week of armour: wheel lanes, mud drift and oil on the setts.
-      float wheels=exp(-pow((abs(p.x)-1.7)*1.3,2.0))*(1.0-smoothstep(-1.0,.5,rect(p,vec2(0,-133),vec2(7.5,161))));
-      float mud=smoothstep(.5,.78,tnoise(p*.13+3.0)+(broad-.5)*.3)*.62;
-      stones=mix(stones,earth*1.25,mud);
-      stones*=1.0-wheels*.22;
+      float wheelDist=(abs(p.x+(broad-.5)*.85)-1.52)*(1.45+grain);
+      float wheels=exp(-wheelDist*wheelDist)*(1.0-smoothstep(-1.0,.5,rect(p,vec2(0,-133),vec2(7.5,161))));
+      float shoulder=smoothstep(-3.5,.25,high+edge);
+      float mud=smoothstep(.42,.84,tnoise(p*.13+3.0)+(broad-.5)*.38+shoulder*.46+grain*.12)*.82;
+      stones=mix(stones,earth*(.78+fine*.48),mud);
+      stones*=1.0-wheels*(.22+grain*.26);
       base=mix(base,stones*.73,cobble);
       float worn=(1.0-smoothstep(1.0,6.5,min(high,lane)))*(1.0-road)*smoothstep(.35,.7,grain);
       base=mix(base,earth*.8,worn*.55);
-      float ruts=exp(-pow((abs(p.x+44.0)-1.65)*2.0,2.0));
+      float rutDist=(abs(p.x+44.0)-1.65)*2.0;
+      float ruts=exp(-rutDist*rutDist);
       float rutMask=ruts*(1.0-smoothstep(-1.0,1.0,lane));
       base*=1.0-rutMask*.30;
       float scars=0.0;
@@ -182,7 +227,12 @@ export function buildTerrain(
         base=mix(base,vec3(.07,.06,.05)+fine*.03,bowl*.88);
         base=mix(base,vec3(.33,.27,.18),lip*.6);
       }
-      diffuseColor.rgb*=base*(.94+fine*.12);
+      // Local contact beneath the moving hull needs no extra shadow pass.
+      vec2 under=abs(mat2(hull.z,-hull.w,hull.w,hull.z)*(p-hull.xy));
+      float footprint=max(under.x-1.54,under.y-2.42);
+      float contact=1.0-smoothstep(-.32,1.05,footprint);
+      float shade=texture2D(shadeMap,(p+vec2(128.,424.))/vec2(256.,512.)).r;
+      diffuseColor.rgb*=base*(.94+fine*.12)*shade*(1.0-.79*contact);
     `,
     );
     shader.fragmentShader = shader.fragmentShader.replace(
@@ -209,7 +259,7 @@ export function buildTerrain(
     `,
     );
   };
-  ground.customProgramCacheKey = () => 'breakout-terrain-v3';
+  ground.customProgramCacheKey = () => 'breakout-terrain-v4';
   for (const [zMin, zMax, zSegs] of GROUND_BANDS) {
     const geometry = a.geo(
       new T.PlaneGeometry(1200, zMax - zMin, touch ? 120 : 200, zSegs),
@@ -387,5 +437,5 @@ export function buildTerrain(
     (m as T.Mesh).castShadow = false;
   });
   scene.add(puddles);
-  return { ground };
+  return { ground, hull };
 }

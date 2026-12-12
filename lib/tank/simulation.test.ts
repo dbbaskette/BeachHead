@@ -443,20 +443,56 @@ void test('switching to MG during reload works without resetting the cannon time
 });
 
 void test('the chase view uses the crosshair surface and does not snap a wide miss', () => {
-  for (const offset of [0, 3]) {
+  for (const z of [-12, -170, -280])
+    for (const weapon of ['cannon', 'mg'] as const)
+      for (const offset of [0, 3]) {
+        const s = active();
+        s.cover = [];
+        const target = s.enemies[0];
+        s.weapon = weapon;
+        s.enemies = [target, s.enemies.find((e) => e.kind === 'demolition')!];
+        Object.assign(target, { x: 0, y: 1, z, cooldown: 999 });
+        const health = target.health;
+        const origin = { x: 0, y: 5.32, z: 30 };
+        const length = Math.hypot(offset, -4.32, z - origin.z);
+        const direction = {
+          x: offset / length,
+          y: -4.32 / length,
+          z: (z - origin.z) / length,
+        };
+        s.pitch = -0.09;
+        advance(s, 1 / 60, { fire: true, sight: { origin, direction } });
+        advance(s, 1.3);
+        assert.equal(
+          target.health < health,
+          offset === 0,
+          [weapon, z, offset].join(' '),
+        );
+      }
+});
+
+void test('a sideways swipe places the ground impact on the marker while the hull stays straight', () => {
+  for (const turn of [-0.58, 0.29]) {
     const s = active();
     s.cover = [];
-    const target = s.enemies[0];
-    Object.assign(target, { x: 0, y: 1, z: -12, cooldown: 999 });
-    const origin = { x: 0, y: 5.32, z: 30 };
-    const length = Math.hypot(offset, -4.32, -42);
+    s.enemies = s.enemies.filter((e) => e.kind === 'demolition');
+    aimTank(s, turn, -0.09);
+    const dx = Math.sin(turn),
+      dz = -Math.cos(turn);
+    const origin = { x: s.x - 10 * dx, y: 4.34, z: s.z - 10 * dz };
+    const length = Math.hypot(38, origin.y);
     const direction = {
-      x: offset / length,
-      y: -4.32 / length,
-      z: -42 / length,
+      x: (dx * 38) / length,
+      y: -origin.y / length,
+      z: (dz * 38) / length,
     };
-    s.pitch = -0.09;
-    advance(s, 0.25, { fire: true, sight: { origin, direction } });
-    assert.equal(target.health <= 0, offset === 0);
+    const hit = collect(s, 0.3, {
+      fire: true,
+      sight: { origin, direction },
+    }).find((e) => e.kind === 'impact');
+    assert.ok(hit);
+    assert.equal(s.yaw, 0);
+    assert.ok(Math.abs(hit.at.x - (s.x + 28 * dx)) < 0.0001);
+    assert.ok(Math.abs(hit.at.z - (s.z + 28 * dz)) < 0.0001);
   }
 });

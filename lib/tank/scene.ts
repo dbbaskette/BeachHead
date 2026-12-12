@@ -172,6 +172,7 @@ export class TankScene {
   private supply = new T.Group();
   private bridge = new T.Group();
   private allies: ReturnType<typeof makeAlly>[] = [];
+  private hullShade: T.Vector4;
   private sun = new T.DirectionalLight('#ffe0b0', 3.2);
   private flashLight = new T.PointLight('#ffbe66', 0, 38, 1.5);
   private fireLight = new T.PointLight('#ff8a3a', 0, 30, 1.6);
@@ -188,10 +189,10 @@ export class TankScene {
   ) {
     const touch = (this.touch = matchMedia(TOUCH_LAYOUT_QUERY).matches);
     this.renderer = new T.WebGLRenderer({
-      antialias: !touch,
+      antialias: true,
       powerPreference: 'high-performance',
     });
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, touch ? 1.15 : 1.5));
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, touch ? 1.35 : 1.5));
     this.renderer.outputColorSpace = T.SRGBColorSpace;
     this.renderer.toneMapping = T.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.12;
@@ -201,9 +202,9 @@ export class TankScene {
     this.renderer.domElement.addEventListener('webglcontextlost', this.lost);
     this.scene.background = new T.Color('#c4d1cd');
     this.scene.fog = new T.FogExp2('#bcc5b8', 0.0031);
-    this.scene.add(this.sky, new T.HemisphereLight('#d5e4e0', '#77735b', 1.55));
+    this.scene.add(this.sky, new T.HemisphereLight('#dae8ff', '#948167', 1.38));
     // A cool kicker from up the road lifts the hull and roof edges off the ground.
-    const rim = new T.DirectionalLight('#cfe0ff', 1.05);
+    const rim = new T.DirectionalLight('#cfe0ff', 0.87);
     rim.position.set(38, 46, -90);
     this.scene.add(rim);
     this.sun.castShadow = !touch;
@@ -225,7 +226,7 @@ export class TankScene {
     this.env = bakeCoastalEnvironment(this.renderer, this.sky, '#5c5947', 1800);
     this.scene.environment = this.env.texture;
     this.scene.environmentIntensity = 0.42;
-    buildTerrain(this.art, this.scene, s.cover, touch);
+    this.hullShade = buildTerrain(this.art, this.scene, s.cover, touch).hull;
     const treadCanvas = document.createElement('canvas');
     treadCanvas.width = 64;
     treadCanvas.height = 128;
@@ -577,7 +578,9 @@ export class TankScene {
   private resize() {
     const { width, height } = this.host.getBoundingClientRect();
     if (width && height) {
-      this.renderer.setSize(width, height, false);
+      // Keep the canvas in CSS pixels like the HUD. Only its drawing buffer
+      // should grow with devicePixelRatio, or the reticle misses on phones.
+      this.renderer.setSize(width, height);
       this.post?.setSize(width, height);
       // Held upright, a phone's thumbs cover the lower third: lift the horizon and
       // the aim point so the tank rides above the controls.
@@ -1663,8 +1666,8 @@ export class TankScene {
     const sinT = Math.sin(s.turret),
       cosT = Math.cos(s.turret);
     const tall = this.portrait;
-    const follow = zoom ? 3.6 : tall ? 20.5 : 12.4,
-      height = zoom ? 4 : tall ? 8.2 : 5.4;
+    const follow = zoom ? 3.6 : tall ? 18.8 : 10.6,
+      height = zoom ? 4 : tall ? 7.7 : 4.38;
     const a = this.camA,
       b = this.camB;
     a.x = s.x;
@@ -1776,6 +1779,7 @@ export class TankScene {
       this.markAlphaAttr.needsUpdate = true;
     }
 
+    this.hullShade.set(s.x, s.z, Math.cos(s.yaw), Math.sin(s.yaw));
     this.player.root.position.set(
       s.x,
       0.005 +

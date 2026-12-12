@@ -203,7 +203,7 @@ export function predictImpact(
   for (let age = 1 / 30; age <= max; age += 1 / 30) {
     const b = projectilePoint(solution, age),
       hit = firstSurface(a, b, targets, age, 1 / 30);
-    if (hit) return hit;
+    if (hit) return { ...hit, seconds: age - (1 - hit.fraction) / 30 };
     a = b;
   }
   return null;

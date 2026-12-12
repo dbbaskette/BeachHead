@@ -19,7 +19,12 @@ import { TouchControls, useTouchLayout } from './touch-controls';
 import { TouchDrag } from '@/lib/touch-input';
 import { AirControls } from '@/lib/air/input';
 import { createAirBattle, startAirBattle, stepAir } from '@/lib/air/simulation';
-import { settleFlight, BOMBS_PER_PASS, passSeconds } from '@/lib/air/flight';
+import {
+  AIM_NEAR,
+  settleFlight,
+  BOMBS_PER_PASS,
+  passSeconds,
+} from '@/lib/air/flight';
 import type { AirBattle, TargetKind } from '@/lib/air/types';
 import type { AirScene, AirView } from '@/lib/air/scene';
 import type { AirAudio } from '@/lib/air/audio';
@@ -54,6 +59,7 @@ function snapshot(b: AirBattle) {
           : 100,
     health: Math.ceil(b.health),
     bombs: b.bombs,
+    cycling: b.bombCooldown > 0,
     heat: Math.round(b.heat),
     hot: b.overheated,
     flak: b.flak.length > 0,
@@ -92,7 +98,7 @@ export default function AirGame({
     controls = useRef(new AirControls()),
     drag = useRef(new TouchDrag());
   const reduced = useRef(false),
-    bombTag = useRef<HTMLSpanElement>(null),
+    selected = useRef<string | null>(null),
     damageFlash = useRef<HTMLDivElement>(null);
   // One virtual sight for every input: the mouse places it, sticks and keys deflect it from rest.
   const cursor = useRef({ ...REST }),
@@ -120,6 +126,7 @@ export default function AirGame({
   };
   const resetInput = () => {
     controls.current.reset();
+    selected.current = null;
     drag.current.clear();
     dragOrigin.current = null;
     dragOffset.current = { x: 0, y: 0 };
@@ -259,6 +266,7 @@ export default function AirGame({
                 Math.abs(sample.x) + Math.abs(sample.y) > 0.01 ||
                 dragOrigin.current !== null;
               if (steering) mouseAim.current = false;
+              if (sample.x || sample.y) selected.current = null;
               if (!mouseAim.current) {
                 // Deflection, not drift: letting go brings the sight back to rest and the aircraft level.
                 const ease = 1 - Math.exp(-dt * 9),
@@ -281,8 +289,24 @@ export default function AirGame({
                 c.y += (ty - c.y) * ease;
               }
               const flying = b.phase === 'approach' || b.phase === 'attack';
-              const point =
-                flying && scene.current
+              // Keep the chosen boat under the sight when the player lifts a thumb
+              // to press Bomb. Never carry a selection into the next pass.
+              const tracked =
+                selected.current && flying
+                  ? b.targets.find(
+                      (t) =>
+                        t.id === selected.current &&
+                        t.active &&
+                        t.health > 0 &&
+                        (b.aircraft.position.z - t.position.z) *
+                          (b.pass === 1 ? -1 : 1) >=
+                          AIM_NEAR,
+                    )
+                  : null;
+              if (!tracked) selected.current = null;
+              const point = tracked
+                ? tracked.position
+                : flying && scene.current
                   ? scene.current.pick(cursor.current.x, cursor.current.y)
                   : null;
               const aim = point
@@ -349,6 +373,7 @@ export default function AirGame({
             const lock = showSights
               ? (scene.current?.bombTarget ?? null)
               : null;
+            root.current?.classList.toggle('air-drop-ready', !!lock);
             if (lock && lock !== lockedOn) audio.current?.lock();
             lockedOn = lock;
             for (const [element, point, on] of [
@@ -465,6 +490,13 @@ export default function AirGame({
         drag.current.move(e.pointerId, e.clientX, e.clientY) &&
         dragOrigin.current
       ) {
+        if (
+          Math.hypot(
+            e.clientX - dragOrigin.current.x,
+            e.clientY - dragOrigin.current.y,
+          ) > 6
+        )
+          selected.current = null;
         const reach = Math.min(rect.width, rect.height) * 0.2;
         dragOffset.current = {
           x:
@@ -481,6 +513,7 @@ export default function AirGame({
       }
       return;
     }
+    selected.current = null;
     mouseAim.current = true;
     cursor.current = {
       x: Math.max(
@@ -495,6 +528,8 @@ export default function AirGame({
   };
   const endDrag = (id: number) => {
     if (drag.current.end(id)) {
+      if (dragOffset.current.x || dragOffset.current.y)
+        selected.current ??= battle.current.aircraft.locked;
       dragOrigin.current = null;
       dragOffset.current = { x: 0, y: 0 };
     }
@@ -527,6 +562,13 @@ export default function AirGame({
           if (e.button !== 0) return;
           if (e.pointerType === 'touch') {
             if (drag.current.begin(e.pointerId, e.clientX, e.clientY)) {
+              const rect = e.currentTarget.getBoundingClientRect();
+              selected.current =
+                scene.current?.pickTarget(
+                  battle.current,
+                  e.clientX - rect.left,
+                  e.clientY - rect.top,
+                ) ?? null;
               dragOrigin.current = { x: e.clientX, y: e.clientY };
               e.currentTarget.setPointerCapture(e.pointerId);
             }
@@ -618,7 +660,7 @@ export default function AirGame({
       </div>
       <div ref={bombSight} className="air-bomb-sight" aria-hidden="true">
         <i />
-        <span ref={bombTag}>DROP</span>
+        <span>DROP</span>
       </div>
       {ready && !error && (
         <section className="air-briefing" aria-label="Air assault briefing">
@@ -675,7 +717,7 @@ export default function AirGame({
                 <dt>Aim</dt>
                 <dd>
                   {touch
-                    ? 'Push the left pad, or drag anywhere on the sky'
+                    ? 'Tap a boat to track it, or steer with the pad or a swipe'
                     : 'Point with the mouse — guns and bombs both go where you point · arrows / WASD also aim'}
                 </dd>
               </div>
@@ -691,8 +733,8 @@ export default function AirGame({
                 <dt>Bomb</dt>
                 <dd>
                   {touch
-                    ? 'Tap Bomb: it lands on the ring under your sight · red means a sure hit'
-                    : 'Space or right click: it lands on the ring under your sight · red means a sure hit'}
+                    ? 'Tap Bomb when the ring turns green and DROP appears'
+                    : 'Press Space or right-click when the green DROP cue appears'}
                 </dd>
               </div>
             </dl>
@@ -774,6 +816,9 @@ export default function AirGame({
                 aimLabel="Aim"
                 aimAriaLabel="Flight and aiming pad"
                 onAim={(axis) => {
+                  const { x, y } = controls.current.pad;
+                  if ((x || y) && !axis.x && !axis.y)
+                    selected.current = battle.current.aircraft.locked;
                   controls.current.pad = { x: axis.x, y: -axis.y };
                 }}
                 onFire={(held) => controls.current.fire('touch', held)}
@@ -807,12 +852,12 @@ export default function AirGame({
               <button
                 className="air-bomb-button"
                 aria-label={`Release bomb, ${hud.bombs} remaining`}
-                disabled={!attack || hud.bombs === 0}
+                disabled={!attack || hud.bombs === 0 || hud.cycling}
                 onClick={() => controls.current.bomb()}
               >
                 <Bomb />
                 <span>
-                  Bomb <b>{hud.bombs}</b>
+                  {hud.cycling ? 'Away' : 'Bomb'} <b>{hud.bombs}</b>
                 </span>
               </button>
             </>
@@ -848,7 +893,7 @@ export default function AirGame({
                 <button
                   className="air-bomb-button"
                   aria-label={`Release bomb, ${hud.bombs} remaining`}
-                  disabled={!attack || hud.bombs === 0}
+                  disabled={!attack || hud.bombs === 0 || hud.cycling}
                   onClick={() => controls.current.bomb()}
                 >
                   <span className="air-pips" aria-hidden="true">

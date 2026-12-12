@@ -5,6 +5,7 @@ import { createAirBattle, startAirBattle, stepAir } from './simulation';
 import { NEUTRAL } from './types';
 import {
   bombSolution,
+  bombAim,
   firstSurface,
   gunSolutions,
   predictImpact,
@@ -372,4 +373,26 @@ void test('first run leaves time to line up the nearest boat and a lock alone ne
   const shots = b.shots;
   for (let i = 0; i < 60; i++) stepAir(b, input);
   assert.equal(b.shots, shots);
+});
+
+void test('the first boat can be selected and bombed well ahead of the aircraft', () => {
+  const b = startAirBattle();
+  for (let i = 0; i < 300 && b.phase === 'approach'; i++) stepAir(b, NEUTRAL);
+  assert.equal(b.phase, 'attack');
+  const boat = b.targets.find((t) => t.id === 'craft-1')!;
+  const track = () => ({
+    ...NEUTRAL,
+    aim: { x: boat.position.x, z: boat.position.z, assist: 30 },
+  });
+  for (let i = 0; i < 60; i++) stepAir(b, track());
+  assert.equal(b.aircraft.locked, boat.id);
+  assert.ok(b.aircraft.position.z - boat.position.z > 250);
+  const hit = predictImpact(bombSolution(b.aircraft, 0, bombAim(b)), b.targets);
+  assert.ok(hit);
+  assert.equal(bombLock(b.targets, hit.position, hit.seconds)?.id, boat.id);
+  assert.equal(b.bombs, BOMBS_PER_PASS);
+  stepAir(b, { ...track(), bomb: true });
+  for (let i = 0; i < 250; i++) stepAir(b, NEUTRAL);
+  assert.equal(b.bombs, BOMBS_PER_PASS - 1);
+  assert.ok(boat.health <= 0);
 });

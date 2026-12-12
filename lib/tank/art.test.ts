@@ -87,6 +87,7 @@ void test('makeTank enables shadow casting and receiving across turret, barrel, 
   a.pale = a.mat('#bdbbae', 0.7);
   a.rubber = a.mat('#181b1a', 1);
   a.wood = a.mat('#74634a', 0.95);
+  a.canvas = a.mat('#b09b70', 0.98);
 
   const tank = makeTank(a, false);
   let opaqueTurretMeshes = 0;
@@ -167,6 +168,7 @@ void test('world-space UVs scale scaled house panels while preserving alpha-test
   a.pale = a.mat('#bdbbae', 0.7);
   a.rubber = a.mat('#181b1a', 1);
   a.wood = a.mat('#74634a', 0.95);
+  a.canvas = a.mat('#b09b70', 0.98);
   a.stone = a.mat('#aaa', 0.92);
   a.stone.userData.worldUVScale = 0.5;
   a.roof = a.mat('#555', 0.88);

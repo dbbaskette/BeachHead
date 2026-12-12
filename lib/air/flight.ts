@@ -189,6 +189,7 @@ export function resolveAim(b: AirBattle, aim: AirInput['aim']) {
   if (assist > 0)
     for (const t of b.targets) {
       if (!t.active || t.health <= 0) continue;
+      if ((f.position.z - t.position.z) * dir < AIM_NEAR) continue;
       // A lock is sticky: the sight has to move well clear before it lets go.
       const gap =
         Math.hypot(

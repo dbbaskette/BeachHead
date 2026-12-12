@@ -53,18 +53,9 @@
     #f0f6dc 31px
   );
 }
+/* Keep the sight neutral. Red is reserved for danger. */
 .air-gun-sight.locked {
-  width: 38px;
-  height: 38px;
-  border-color: #ff6a4a;
-}
-.air-gun-sight.locked i {
-  top: -3px;
-  background: linear-gradient(
-    #ff6a4a 0 9px,
-    transparent 9px 31px,
-    #ff6a4a 31px
-  );
+  border-color: #ffe0a2;
 }
 .air-bomb-sight {
   width: 14px;
@@ -88,21 +79,22 @@
   font-weight: 700;
   letter-spacing: 2px;
   color: #fff;
-  background: #d8432a;
+  background: #124c37;
+  border: 1px solid #86ffc4;
   border-radius: 3px;
   opacity: 0;
 }
 .air-bomb-sight.locked i {
-  background: #ff5236;
+  background: #68ffae;
 }
 .air-bomb-sight.locked span {
   opacity: 1;
-  animation: air-drop 0.32s steps(2, end) infinite;
 }
-@keyframes air-drop {
-  50% {
-    background: #f2603f;
-  }
+.air-game.air-drop-ready .air-bomb-button:enabled {
+  background: #124c37ed;
+  color: #fff;
+  border-color: #86ffc4;
+  box-shadow: 0 0 0 2px #123c29a8;
 }
 .air-flak-key {
   border-color: #ff5a3c;
@@ -341,8 +333,7 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .air-damage.hit,
-  .air-bomb-sight.locked span {
+  .air-damage.hit {
     animation: none;
   }
 }
