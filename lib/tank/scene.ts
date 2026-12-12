@@ -1,3 +1,4 @@
+import { BlastClouds } from '../blast-clouds';
 import * as T from 'three';
 import {
   TankArt,
@@ -96,6 +97,7 @@ const UP: Point = { x: 0, y: 1, z: 0 };
 export class TankScene {
   private renderer: T.WebGLRenderer;
   private scene = new T.Scene();
+  private blasts = new BlastClouds(this.scene);
   private camera = new T.PerspectiveCamera(60, 1, 0.12, 1800);
   private art = new TankArt();
   private sky = makeSky();
@@ -201,10 +203,10 @@ export class TankScene {
     host.appendChild(this.renderer.domElement);
     this.renderer.domElement.addEventListener('webglcontextlost', this.lost);
     this.scene.background = new T.Color('#c4d1cd');
-    this.scene.fog = new T.FogExp2('#bcc5b8', 0.0031);
-    this.scene.add(this.sky, new T.HemisphereLight('#dae8ff', '#948167', 1.38));
+    this.scene.fog = new T.FogExp2('#b6bdc2', 0.0052);
+    this.scene.add(this.sky, new T.HemisphereLight('#c5d9f1', '#95836d', 1.03));
     // A cool kicker from up the road lifts the hull and roof edges off the ground.
-    const rim = new T.DirectionalLight('#cfe0ff', 0.87);
+    const rim = new T.DirectionalLight('#cfe0ff', 0.68);
     rim.position.set(38, 46, -90);
     this.scene.add(rim);
     this.sun.castShadow = !touch;
@@ -786,19 +788,8 @@ export class TankScene {
     tint: number,
   ) {
     const lite = this.touch;
-    for (let i = 0; i < (lite ? 4 : 7); i++)
-      this.flame(
-        x + this.j() * scale * 0.8,
-        y + this.r() * scale,
-        z + this.j() * scale * 0.8,
-        this.j() * 3,
-        2 + this.r() * 5 * scale,
-        this.j() * 3,
-        0.4 + this.r() * 0.45,
-        (2.3 + this.r() * 1.9) * scale,
-        3.6 * scale,
-        1.3,
-      );
+    this.blasts.emit(x, y, z, 5.5 * scale);
+    this.flame(x, y + 0.3, z, 0, 2, 0, 0.11, 3.5 * scale, 5, 1.1);
     for (let i = 0; i < (lite ? 7 : 14); i++)
       this.puff(
         i % 3 ? TINT.black : TINT.dark,
@@ -1042,6 +1033,7 @@ export class TankScene {
     }
     const lite = this.touch;
     if (surface === 'earth') {
+      this.blasts.emit(x, y + 0.18, z, 4.8, 'earth');
       // Dirt fountain: clods go up and come back down, dust rolls out low.
       for (let i = 0; i < (lite ? 7 : 13); i++)
         this.puff(
@@ -1065,6 +1057,13 @@ export class TankScene {
       this.scar(e, n, 2.6);
       this.light(x, 1.2, z, 60);
     } else if (surface === 'metal') {
+      this.blasts.emit(
+        x + n.x * 0.35,
+        y + n.y * 0.35,
+        z + n.z * 0.35,
+        3.6,
+        'spark',
+      );
       this.sparks(lite ? 10 : 20, x, y, z, n, 9);
       this.flame(x, y, z, n.x * 2, 1, n.z * 2, 0.14, 1.6, 4, 1.4);
       for (let i = 0; i < 5; i++)
@@ -1125,19 +1124,13 @@ export class TankScene {
           1.8,
           0.25,
         );
-      for (let i = 0; i < 3; i++)
-        this.flame(
-          x + n.x * 0.3,
-          y,
-          z + n.z * 0.3,
-          n.x * 3 + this.j() * 2,
-          1 + this.r() * 2,
-          n.z * 3 + this.j() * 2,
-          0.2 + this.r() * 0.12,
-          2.6 + this.r() * 1.4,
-          6,
-          1.35,
-        );
+      this.blasts.emit(
+        x + n.x * 0.4,
+        y + n.y * 0.4,
+        z + n.z * 0.4,
+        4.4,
+        wood ? 'spark' : 'earth',
+      );
       this.sparks(5, x, y, z, n, 6);
       this.chip(
         lite ? 6 : 13,
@@ -1779,6 +1772,7 @@ export class TankScene {
       this.markAlphaAttr.needsUpdate = true;
     }
 
+    this.sky.material.uniforms.time.value = s.time;
     this.hullShade.set(s.x, s.z, Math.cos(s.yaw), Math.sin(s.yaw));
     this.player.root.position.set(
       s.x,
@@ -1984,6 +1978,7 @@ export class TankScene {
         s.time * 3,
         0.3,
       );
+    this.blasts.update(dt);
     this.firePool.commit(flames + glints, this.visualTime);
     this.smokePool.commit(
       this.smoke.update(dt, this.smokePool),
@@ -2081,6 +2076,7 @@ export class TankScene {
     this.fire.clear();
     for (const p of this.chips) p.life = 0;
     this.smokePool.clear();
+    this.blasts.clear();
     this.firePool.clear();
     this.tracers.clear();
     this.fragments.count = 0;
@@ -2120,6 +2116,7 @@ export class TankScene {
     this.renderer.domElement.removeEventListener('webglcontextlost', this.lost);
     this.renderer.domElement.remove();
     this.smokePool.dispose();
+    this.blasts.dispose();
     this.firePool.dispose();
     this.tracers.dispose();
     this.columns.dispose();

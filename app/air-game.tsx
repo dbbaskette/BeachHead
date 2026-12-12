@@ -1,4 +1,6 @@
 'use client';
+import { TouchHold } from '@/lib/touch-input';
+import { useCampaignWin } from './campaign-save';
 import { useEffect, useRef, useState } from 'react';
 import {
   Plane,
@@ -29,7 +31,8 @@ import {
 import type { AirBattle, TargetKind } from '@/lib/air/types';
 import type { AirScene, AirView } from '@/lib/air/scene';
 import type { AirAudio } from '@/lib/air/audio';
-import { settings, useSettings } from '@/lib/settings';
+import { TouchResponsePicker } from './touch-response';
+import { settings, useSettings, touchGain } from '@/lib/settings';
 import { shallowEqual } from '@/lib/hud-utils';
 import './air.css';
 
@@ -110,6 +113,7 @@ export default function AirGame({
     [diagnostics, setDiagnostics] = useState('');
   const { muted, reducedMotion: steady } = useSettings();
   const touch = useTouchLayout();
+  const touchFiring = useRef(new TouchHold());
   const wakeRef = useRef<() => void>(() => {});
   const redrawRef = useRef<() => void>(() => {});
   const lastHudRef = useRef<ReturnType<typeof snapshot> | null>(null);
@@ -121,6 +125,7 @@ export default function AirGame({
   };
   const resetInput = () => {
     controls.current.reset();
+    touchFiring.current.clear();
     mouse.current = null;
     drag.current.clear();
     dragOrigin.current = null;
@@ -254,15 +259,16 @@ export default function AirGame({
                 const events = stepAir(b, {
                   x: sample.x + dragOffset.current.x,
                   y: sample.y + dragOffset.current.y,
-                  fire: sample.fire,
+                  fire: touchFiring.current.sample() || sample.fire,
                   bomb: bombQueued,
                 });
                 bombQueued = false;
                 for (const event of events) {
                   scene.current?.event(event);
                   audio.current?.event(event, b);
-                  // Held fire and keys carry across phases; only a touch stick is re-centered.
+                  // Physical keys may stay held but the touch pads remount for each phase.
                   if (event.type === 'phase') {
+                    touchFiring.current.clear();
                     drag.current.clear();
                     dragOrigin.current = null;
                     dragOffset.current = { x: 0, y: 0 };
@@ -410,6 +416,7 @@ export default function AirGame({
     scene.current?.setView(view);
     redrawRef.current();
   }, [view, loaded]);
+  useCampaignWin('air', campaign, hud.status);
   const playing = hud.status === 'playing',
     ready = hud.status === 'ready',
     paused = hud.status === 'paused',
@@ -431,7 +438,7 @@ export default function AirGame({
           dragOrigin.current.moved = true;
           settleFlight(battle.current);
         }
-        const reach = Math.min(rect.width, rect.height) * 0.2;
+        const reach = (Math.min(rect.width, rect.height) * 0.2) / touchGain();
         dragOffset.current = { x: dx / reach, y: dy / reach };
       }
       return;
@@ -742,7 +749,7 @@ export default function AirGame({
                     settleFlight(battle.current);
                   controls.current.pad = { x: axis.x, y: -axis.y };
                 }}
-                onFire={(held) => controls.current.fire('touch', held)}
+                onFire={(held) => touchFiring.current.set(held)}
                 fireDisabled={!attack}
                 fireLabel={
                   !attack ? 'Guns safe' : hud.hot ? 'Cooling' : 'Strafe'
@@ -880,6 +887,11 @@ export default function AirGame({
                 <span>
                   <b>×{Math.max(1, hud.bestStreak)}</b>Best streak
                 </span>
+              </div>
+            )}
+            {touch && hud.status === 'paused' && (
+              <div>
+                <TouchResponsePicker />
               </div>
             )}
             {!error && (

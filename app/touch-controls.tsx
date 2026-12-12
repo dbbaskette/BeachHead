@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { touchGain } from '@/lib/settings';
 import { Crosshair, Move } from 'lucide-react';
 import {
   thumbAxis,
@@ -80,7 +81,7 @@ export function TouchControls({
     const scale = distance > 32 ? 32 / distance : 1;
     setStick({ x: dx * scale, y: dy * scale });
     if (callbacks.current.onAimDrag) callbacks.current.onAimDrag(delta);
-    else callbacks.current.onAim(thumbAxis(dx, dy));
+    else callbacks.current.onAim(thumbAxis(dx, dy, 42, touchGain()));
   };
   return (
     <div className="touch-controls" aria-label="Touch combat controls">

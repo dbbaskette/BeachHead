@@ -6,11 +6,16 @@ export const BEACH_PHONE_QUERY =
   '(max-width: 600px), (pointer: coarse) and (max-height: 600px), (max-width: 900px) and (max-height: 500px)';
 
 /** A quiet center and progressive response allow small corrections with a thumb. */
-export function thumbAxis(dx: number, dy: number, radius = 42): TouchAxis {
+export function thumbAxis(
+  dx: number,
+  dy: number,
+  radius = 42,
+  gain = 1,
+): TouchAxis {
   const distance = Math.hypot(dx, dy);
   const travel = Math.min(1, distance / radius);
   if (travel <= 0.12) return { x: 0, y: 0 };
-  const speed = ((travel - 0.12) / 0.88) ** 1.7;
+  const speed = ((travel - 0.12) / 0.88) ** (1.7 / gain);
   return { x: (dx / distance) * speed, y: (dy / distance) * speed };
 }
 
@@ -40,4 +45,24 @@ export class TouchDrag {
 
 export function mobilePixelRatio(ratio: number, touch: boolean) {
   return Math.min(ratio, touch ? 1.25 : 1.75);
+}
+
+/** A brief press between two simulation steps counts once. Holding continues
+ * until release, while interruptions discard both held and pending input. */
+export class TouchHold {
+  private held = false;
+  private pending = false;
+
+  set(held: boolean) {
+    this.held = held;
+    if (held) this.pending = true;
+  }
+  sample() {
+    const active = this.held || this.pending;
+    this.pending = false;
+    return active;
+  }
+  clear() {
+    this.held = this.pending = false;
+  }
 }

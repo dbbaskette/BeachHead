@@ -1,4 +1,5 @@
-import * as THREE from 'three';
+import { BlastClouds } from '../blast-clouds';
+import type * as THREE from 'three';
 import { BillboardPool } from '../vfx';
 import type { AirEvent, Vec3 } from './types';
 
@@ -19,12 +20,9 @@ type Particle = {
   seed: number;
 };
 
-type Shock = { age: number; life: number; reach: number; water: boolean };
-
 const MAX_SMOKE = 384;
 const MAX_FIRE = 224;
 const MAX_PARTICLES = 512;
-const MAX_SHOCKS = 8;
 
 /**
  * Particle kinds: 1 muzzle flash, 2 fireball that cools into smoke, 3 smoke,
@@ -34,18 +32,15 @@ export class AirEffects {
   private particles: Particle[] = [];
   readonly smokePool: BillboardPool;
   readonly firePool: BillboardPool;
-  private shockGeometry = new THREE.RingGeometry(0.82, 1, 48);
-  private shocks: Array<{
-    mesh: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>;
-    state: Shock | null;
-  }> = [];
   private serial = 0;
+  private blasts: BlastClouds;
   private visualTime = 0;
   private disposed = false;
   /** Rises with each nearby blast and decays; the scene turns it into camera kick. */
   kick = 0;
 
   constructor(scene: THREE.Scene) {
+    this.blasts = new BlastClouds(scene);
     this.smokePool = new BillboardPool(scene, MAX_SMOKE, {
       blending: 'normal',
       kind: 'smoke',
@@ -54,24 +49,6 @@ export class AirEffects {
       blending: 'additive',
       kind: 'fire',
     });
-    this.shockGeometry.rotateX(-Math.PI / 2);
-    for (let i = 0; i < MAX_SHOCKS; i++) {
-      const mesh = new THREE.Mesh(
-        this.shockGeometry,
-        new THREE.MeshBasicMaterial({
-          color: '#fff2d2',
-          transparent: true,
-          opacity: 0,
-          depthWrite: false,
-          blending: THREE.AdditiveBlending,
-          fog: false,
-        }),
-      );
-      mesh.visible = false;
-      mesh.renderOrder = 4;
-      scene.add(mesh);
-      this.shocks.push({ mesh, state: null });
-    }
   }
 
   emit(p: Vec3, kind: number, count: number, scale = 1) {
@@ -122,8 +99,8 @@ export class AirEffects {
         grow = 6.5 * scale;
       } else if (kind === 7) {
         vx = vy = vz = 0;
-        life = 0.16;
-        size = 34 * scale;
+        life = 0.105;
+        size = 30 * scale;
         grow = 150 * scale;
       }
       this.particles.push({
@@ -145,7 +122,7 @@ export class AirEffects {
     }
   }
 
-  /** A complete explosion: flash, rolling fireball, embers, shock ring and a smoke column. */
+  /** Water impacts share the scene’s foam and spray. Solid hits throw embers and smoke. */
   blast(p: Vec3, scale: number, water = false) {
     const at = { x: p.x, y: p.y + 2, z: p.z };
     this.emit(at, 7, 1, scale);
@@ -153,25 +130,11 @@ export class AirEffects {
       this.emit(at, 4, Math.round(14 * scale), 2.4 * scale);
       this.emit(at, 6, 2, scale * 0.6);
     } else {
-      this.emit(at, 2, Math.round(12 * scale), scale);
+      this.blasts.emit(at.x, at.y, at.z, 35 * scale);
       this.emit(at, 5, Math.round(10 * scale), scale);
       this.emit(at, 6, Math.round(4 * scale), scale);
     }
-    this.shock(p, (water ? 46 : 58) * scale, water);
     this.kick = Math.min(1.6, this.kick + 0.55 * scale);
-  }
-
-  private shock(p: Vec3, reach: number, water: boolean) {
-    let slot = this.shocks.find((s) => !s.state);
-    if (!slot) {
-      slot = this.shocks[0];
-      for (const s of this.shocks)
-        if ((s.state?.age ?? 0) > (slot.state?.age ?? 0)) slot = s;
-    }
-    slot.state = { age: 0, life: water ? 1.1 : 0.7, reach, water };
-    slot.mesh.position.set(p.x, p.y + 0.8, p.z);
-    slot.mesh.material.color.set(water ? '#e6f3f1' : '#ffe9bd');
-    slot.mesh.visible = true;
   }
 
   event(e: AirEvent) {
@@ -190,6 +153,7 @@ export class AirEffects {
       );
     else if (e.type === 'flak') this.emit(e.position, 1, 3);
     else if (e.type === 'flak-burst') {
+      this.blasts.emit(e.position.x, e.position.y, e.position.z, 11, 'spark');
       this.emit(e.position, 7, 1, 0.35);
       this.emit(e.position, 3, 9);
       this.emit(e.position, 5, 5, 0.7);
@@ -253,8 +217,15 @@ export class AirEffects {
       } else if (smokeCount < MAX_SMOKE) {
         const fadeIn = Math.min(1, p.age * 3);
         const spray = p.kind === 4;
-        const alpha = (1 - f) * fadeIn * (spray ? 0.72 : p.kind === 6 ? 0.62 : 0.5);
-        const shade = spray ? 0.9 : p.kind === 3 ? 0.2 : p.kind === 6 ? 0.13 : 0.24;
+        const alpha =
+          (1 - f) * fadeIn * (spray ? 0.72 : p.kind === 6 ? 0.62 : 0.5);
+        const shade = spray
+          ? 0.9
+          : p.kind === 3
+            ? 0.2
+            : p.kind === 6
+              ? 0.13
+              : 0.24;
         this.smokePool.set(
           smokeCount++,
           p.x,
@@ -274,22 +245,8 @@ export class AirEffects {
     }
     this.particles.length = write;
     this.smokePool.commit(smokeCount, this.visualTime);
+    this.blasts.update(activeDt);
     this.firePool.commit(fireCount, this.visualTime);
-
-    for (const slot of this.shocks) {
-      const s = slot.state;
-      if (!s) continue;
-      s.age += activeDt;
-      const t = s.age / s.life;
-      if (t >= 1) {
-        slot.state = null;
-        slot.mesh.visible = false;
-        continue;
-      }
-      const ease = 1 - (1 - t) * (1 - t);
-      slot.mesh.scale.setScalar(Math.max(0.01, s.reach * ease));
-      slot.mesh.material.opacity = (1 - t) * (s.water ? 0.5 : 0.75);
-    }
   }
 
   get count() {
@@ -300,11 +257,8 @@ export class AirEffects {
     this.particles.length = 0;
     this.kick = 0;
     this.smokePool.clear();
+    this.blasts.clear();
     this.firePool.clear();
-    for (const slot of this.shocks) {
-      slot.state = null;
-      slot.mesh.visible = false;
-    }
   }
 
   dispose() {
@@ -312,11 +266,7 @@ export class AirEffects {
     this.disposed = true;
     this.reset();
     this.smokePool.dispose();
+    this.blasts.dispose();
     this.firePool.dispose();
-    for (const slot of this.shocks) {
-      slot.mesh.removeFromParent();
-      slot.mesh.material.dispose();
-    }
-    this.shockGeometry.dispose();
   }
 }

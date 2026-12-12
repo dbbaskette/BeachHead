@@ -1,3 +1,4 @@
+import { BlastClouds } from '../blast-clouds';
 import { surfaceTexture } from '../surface-texture';
 import * as T from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -60,20 +61,6 @@ type DustEffect = {
   seed: number;
 };
 
-type FireEffect = {
-  x: number;
-  y: number;
-  z: number;
-  vx: number;
-  vy: number;
-  vz: number;
-  size: number;
-  life: number;
-  duration: number;
-  spin: number;
-  seed: number;
-};
-
 type DebrisPiece = {
   x: number;
   y: number;
@@ -104,7 +91,6 @@ type BloodStain = {
 };
 
 const MAX_DUST = 80;
-const MAX_FIRE = 24;
 const MAX_DEBRIS = 160;
 const MAX_STAINS = 32;
 
@@ -191,6 +177,7 @@ function buildSignAtlas() {
 
 export class BunkerScene {
   private scene = new T.Scene();
+  private blasts = new BlastClouds(this.scene);
   private camera = new T.PerspectiveCamera(68, 1, 0.05, 180);
   private renderer: T.WebGLRenderer;
   private post?: ReturnType<typeof createBunkerComposer>;
@@ -200,9 +187,7 @@ export class BunkerScene {
   private muzzleLight = new T.PointLight('#ffc57a', 0, 4);
   private guards: GuardActor[] = [];
   private dustPool: BillboardPool;
-  private firePool: BillboardPool;
   private dusts: DustEffect[] = [];
-  private fires: FireEffect[] = [];
   private debris: DebrisPiece[] = [];
   private stains: BloodStain[] = [];
   private debrisGeo: T.SphereGeometry;
@@ -311,8 +296,8 @@ export class BunkerScene {
     this.scene.environment = this.environment.texture;
     this.scene.environmentIntensity = 0.35;
     this.scene.background = new T.Color('#6f8991');
-    this.scene.fog = new T.FogExp2('#33332f', 0.012);
-    this.scene.add(new T.HemisphereLight('#c5d5d4', '#484035', 0.42));
+    this.scene.fog = new T.FogExp2('#625f57', 0.022);
+    this.scene.add(new T.HemisphereLight('#b7d0e5', '#736451', 0.76));
     this.embrasureSun.intensity = this.sunIntensity = touch ? 45 : 170;
     this.embrasureSun.position.set(-15, 5.2, 9.5);
     this.embrasureSun.target.position.set(2.5, 1.1, 7.8);
@@ -461,7 +446,7 @@ export class BunkerScene {
       [4, -20, 3.1],
     ])
       this.lamp(x, z, h);
-    const gunFill = new T.SpotLight('#c9dbdf', 36, 13, 0.75, 0.65, 2);
+    const gunFill = new T.SpotLight('#c9dbdf', 58, 13, 0.75, 0.65, 2);
     gunFill.position.set(-6, 3.2, 11);
     gunFill.target.position.set(-4.4, 1.2, 8.5);
     gunFill.castShadow = false;
@@ -790,11 +775,7 @@ export class BunkerScene {
       kind: 'smoke',
       renderOrder: 4,
     });
-    this.firePool = new BillboardPool(this.scene, MAX_FIRE, {
-      blending: 'additive',
-      kind: 'fire',
-      renderOrder: 5,
-    });
+
     this.debrisGeo = new T.SphereGeometry(0.015, 5, 4);
     this.debrisMat = new T.MeshStandardMaterial({
       color: '#ffffff',
@@ -1331,11 +1312,10 @@ export class BunkerScene {
     this.prevMuzzle = false;
     this.doors.forEach((d, i) => (d.position.x = doorLayouts[i].x));
     this.dusts.length = 0;
-    this.fires.length = 0;
     this.debris.length = 0;
     this.stains.length = 0;
+    this.blasts.clear();
     this.dustPool.clear();
-    this.firePool.clear();
     this.debrisMesh.count = 0;
     this.stainMesh.count = 0;
     this.guards.forEach((a) => {
@@ -1395,24 +1375,7 @@ export class BunkerScene {
       if (e.kind === 'blast') {
         this.blastLight.position.set(e.x, e.y + 0.3, e.z);
         this.blastAge = 0.24;
-        for (let j = 0; j < 5; j++) {
-          if (this.fires.length >= MAX_FIRE) this.fires.shift();
-          const angle = j * 1.256 + e.x;
-          const life = 0.22 + (j % 3) * 0.06;
-          this.fires.push({
-            x: e.x + Math.sin(angle) * 0.2,
-            y: e.y + 0.18,
-            z: e.z + Math.cos(angle) * 0.2,
-            vx: Math.sin(angle) * 1.35,
-            vy: 0.75 + (j % 2) * 0.55,
-            vz: Math.cos(angle) * 1.35,
-            size: 0.48 + (j % 3) * 0.22,
-            life,
-            duration: life,
-            spin: angle,
-            seed: (j * 0.6180339887) % 1,
-          });
-        }
+        this.blasts.emit(e.x, e.y + 0.14, e.z, 1.95, 'spark');
         for (let j = 0; j < 4; j++)
           this.impactDust(
             e.x + Math.sin(j * 2.4) * 0.5,
@@ -1650,35 +1613,8 @@ export class BunkerScene {
       this.dusts[dustWrite++] = d;
     }
     this.dusts.length = dustWrite;
+    this.blasts.update(frame);
     this.dustPool.commit(dustWrite, this.visualTime);
-
-    let fireWrite = 0;
-    for (let i = 0; i < this.fires.length; i++) {
-      const f = this.fires[i];
-      f.life -= frame;
-      if (f.life <= 0) continue;
-      f.x += f.vx * frame;
-      f.y += f.vy * frame;
-      f.z += f.vz * frame;
-      f.size += frame * 2.2;
-      this.firePool.set(
-        fireWrite,
-        f.x,
-        f.y,
-        f.z,
-        f.size,
-        f.size,
-        2.8,
-        1.45,
-        0.45,
-        f.life / f.duration,
-        f.spin + (f.duration - f.life) * 2.4,
-        f.seed,
-      );
-      this.fires[fireWrite++] = f;
-    }
-    this.fires.length = fireWrite;
-    this.firePool.commit(fireWrite, this.visualTime);
 
     let debrisWrite = 0;
     const prevDebris = this.debrisMesh.count;
@@ -1870,8 +1806,8 @@ export class BunkerScene {
       g.mixer.stopAllAction();
       g.mixer.uncacheRoot(g.model);
     });
+    this.blasts.dispose();
     this.dustPool.dispose();
-    this.firePool.dispose();
     this.debrisMesh.removeFromParent();
     this.debrisMesh.dispose();
     this.stainMesh.removeFromParent();

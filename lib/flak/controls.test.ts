@@ -42,3 +42,17 @@ void test('pause clears both held firing and any buffered tap', () => {
   c.clear();
   assert.equal(c.takeFire(), false);
 });
+
+void test('sliding the fire contact never steers or cancels the other thumb', () => {
+  const c = new FlakControls();
+  c.begin('turn', 1, 20, 80, 'touch');
+  c.move(1, 40, 80);
+  const turn = c.turn;
+  c.begin('fire', 2, 700, 200, 'touch');
+  assert.equal(c.move(2, 655, 192), null);
+  assert.equal(c.turn, turn);
+  assert.equal(c.takeFire(), true);
+  c.end(2);
+  assert.equal(c.takeFire(), false);
+  assert.equal(c.turn, turn);
+});

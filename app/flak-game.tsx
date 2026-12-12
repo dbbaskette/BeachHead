@@ -1,4 +1,5 @@
 'use client';
+import { useCampaignWin } from './campaign-save';
 import {
   useEffect,
   useRef,
@@ -45,7 +46,8 @@ import {
   type FlakState,
   type Vec,
 } from '@/lib/flak/simulation';
-import { settings, useSettings } from '@/lib/settings';
+import { TouchResponsePicker } from './touch-response';
+import { settings, useSettings, touchGain } from '@/lib/settings';
 import { shallowEqual } from '@/lib/hud-utils';
 import { TOUCH_LAYOUT_QUERY } from '@/lib/touch-input';
 import { CUE_SLOTS, CUE_STRIDE, type FlakScene } from '@/lib/flak/scene';
@@ -256,7 +258,12 @@ export default function FlakGame({
         }
       }
       const prevStick = controls.current.aimStick;
-      const delta = controls.current.move(e.pointerId, e.clientX, e.clientY);
+      const delta = controls.current.move(
+        e.pointerId,
+        e.clientX,
+        e.clientY,
+        touchGain(),
+      );
       if (delta) aim(delta.x, delta.y);
       else if (controls.current.aimStick !== prevStick) syncStick();
     };
@@ -729,6 +736,7 @@ export default function FlakGame({
       /* Global release handling remains available. */
     }
   };
+  useCampaignWin('flak', campaign, hud.status);
   const playing = hud.status === 'playing';
   const over = hud.status === 'won' || hud.status === 'lost';
   const summary = over ? result : null;
@@ -1045,6 +1053,11 @@ export default function FlakGame({
                     : 'Mouse or WASD / arrows to aim · Hold click or Space to fire · R reloads · Right-click or Z zooms · Shift slows the keys.'}
                 </p>
               </>
+            )}
+            {touch && hud.status === 'paused' && (
+              <div>
+                <TouchResponsePicker />
+              </div>
             )}
             <div className="flak-actions">
               {!error && (

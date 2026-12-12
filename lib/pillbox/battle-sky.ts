@@ -12,7 +12,7 @@ export const SKY_HORIZON = new THREE.Color(0.86, 0.66, 0.44);
 export const SKY_ZENITH = new THREE.Color(0.16, 0.34, 0.6);
 export const SUN_TINT = new THREE.Color(1, 0.8, 0.56);
 export const BEACH_HAZE = SKY_HORIZON;
-export const SEA_REFLECTION = new THREE.Color(0.5, 0.56, 0.6);
+export const SEA_REFLECTION = new THREE.Color(0.24, 0.34, 0.38);
 
 /**
  * Hazy early-morning sky dome. It is a closed-form gradient rather than the

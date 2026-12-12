@@ -1,4 +1,5 @@
 'use client';
+import { useCampaignWin } from './campaign-save';
 import {
   useEffect,
   useRef,
@@ -47,7 +48,8 @@ import {
 } from '@/lib/tank/simulation';
 import { SUPPLY, type EnemyKind } from '@/lib/tank/map';
 import { TankAudio } from '@/lib/tank/audio';
-import { settings, useSettings } from '@/lib/settings';
+import { TouchResponsePicker } from './touch-response';
+import { settings, useSettings, touchGain } from '@/lib/settings';
 import { shallowEqual } from '@/lib/hud-utils';
 import type { TankScene } from '@/lib/tank/scene';
 import './tank.css';
@@ -141,7 +143,13 @@ function collectHud(root: HTMLElement) {
       root) as HTMLElement,
   };
 }
-export default function TankGame({ onReturn }: { onReturn: () => void }) {
+export default function TankGame({
+  onReturn,
+  campaign = false,
+}: {
+  onReturn: () => void;
+  campaign?: boolean;
+}) {
   const root = useRef<HTMLElement>(null),
     host = useRef<HTMLDivElement>(null),
     battle = useRef(createTank()),
@@ -493,11 +501,14 @@ export default function TankGame({ onReturn }: { onReturn: () => void }) {
         if (controls.current.end(e.pointerId)) stick();
         return;
       }
-      // The fire finger can slide while the other thumb steers the view.
-      if (e.target instanceof Element && e.target.closest('.tank-fire')) return;
       const prevMove = controls.current.stick;
       const prevAim = controls.current.aimStick;
-      const delta = controls.current.move(e.pointerId, e.clientX, e.clientY);
+      const delta = controls.current.move(
+        e.pointerId,
+        e.clientX,
+        e.clientY,
+        touchGain(),
+      );
       if (delta) aim(delta.x, delta.y);
       else if (
         controls.current.stick !== prevMove ||
@@ -712,6 +723,7 @@ export default function TankGame({ onReturn }: { onReturn: () => void }) {
   useEffect(() => {
     touchHint.current = touch;
   }, [touch]);
+  useCampaignWin('tank', campaign, hud.status);
   const playing = hud.status === 'playing',
     finished = hud.status === 'won' || hud.status === 'lost';
   const routeMap =
@@ -1054,7 +1066,11 @@ export default function TankGame({ onReturn }: { onReturn: () => void }) {
             aria-label="Breakout mission briefing"
           >
             <div className="tank-orders">
-              <p className="tank-chapter">Normandy · Inland advance</p>
+              <p className="tank-chapter">
+                {campaign && hud.status === 'won'
+                  ? 'Campaign complete'
+                  : 'Normandy · Inland advance'}
+              </p>
               <h1>
                 {error
                   ? 'Battlefield unavailable'
@@ -1146,6 +1162,11 @@ export default function TankGame({ onReturn }: { onReturn: () => void }) {
                       <dd>{summary.crushed}</dd>
                     </div>
                   </dl>
+                </div>
+              )}
+              {touch && hud.status === 'paused' && (
+                <div>
+                  <TouchResponsePicker />
                 </div>
               )}
               <div className="tank-brief-actions">

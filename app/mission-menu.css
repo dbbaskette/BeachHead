@@ -1,0 +1,268 @@
+/* The top controls remain in the same place when a mission starts. */
+.naval-game.briefing-state .topbar {
+  height: calc(clamp(46px, 9dvh, 76px) + env(safe-area-inset-top));
+  padding-inline: max(4vw, env(safe-area-inset-left))
+    max(4vw, env(safe-area-inset-right));
+  border: 0;
+  background: none;
+}
+.mission-menu {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  background: #10232d center / cover no-repeat;
+  color: #fff7e5;
+  overflow: auto;
+  overscroll-behavior: contain;
+  cursor: default;
+  --signal: #efbc72;
+}
+.mission-menu::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  background:
+    linear-gradient(100deg, #08151db8, #08151d40 36%, #08151db0 73%),
+    linear-gradient(#08151dbb, #13252c24 27%, #08151d66 60%, #06121bed);
+}
+.mission-layout {
+  position: relative;
+  width: min(100%, 1600px);
+  min-height: 100%;
+  margin: auto;
+  padding: calc(clamp(52px, 10dvh, 90px) + env(safe-area-inset-top))
+    max(5vw, env(safe-area-inset-right)) max(5dvh, env(safe-area-inset-bottom))
+    max(5vw, env(safe-area-inset-left));
+  display: grid;
+  grid-template-columns: 29fr 71fr;
+  gap: 4vw;
+  align-items: center;
+}
+.mission-intro h1 {
+  margin: 0;
+  font:
+    900 min(8.25vw, 17dvh, 134px)/0.92 Impact,
+    'Arial Narrow',
+    sans-serif;
+  letter-spacing: -0.03em;
+  text-shadow: 0 4px 32px #07151c80;
+}
+.mission-intro h1 span {
+  display: block;
+}
+.mission-intro p {
+  margin: clamp(10px, 3dvh, 28px) 0;
+  font-size: clamp(13px, 1.4vw, 21px);
+  font-weight: 600;
+  text-shadow: 0 1px 6px #06121b;
+}
+.campaign-tile,
+.mission-restart {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.55em;
+  min-height: 44px;
+  width: min(100%, 305px);
+  font-size: clamp(14px, 1.55vw, 24px);
+  font-weight: bold;
+  border-radius: 3px;
+}
+.campaign-tile {
+  background: var(--signal);
+  color: #10232d;
+  padding: 0.8em 0.4em;
+  box-shadow:
+    inset 0 1px #ffdda9,
+    0 4px 18px #0004;
+}
+.campaign-tile:hover {
+  background: #ffda98;
+}
+.mission-restart {
+  font-size: 14px;
+  margin-top: 4px;
+  text-shadow: 0 1px 4px #000;
+}
+.mission-restart:hover {
+  color: var(--signal);
+}
+.mission-menu button:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+.touch-menu-hint {
+  display: none;
+}
+.mission-picker h2 {
+  display: flex;
+  align-items: center;
+  gap: 1em;
+  margin: 0 0 clamp(7px, 1.8dvh, 18px);
+  font-size: clamp(13px, 1.3vw, 19px);
+  font-weight: bold;
+  text-shadow: 0 1px 4px #0008;
+}
+.mission-picker h2::after {
+  content: '';
+  height: 1px;
+  flex: 1;
+  background: #fff7e561;
+}
+.mission-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-auto-rows: min(18vw, 31dvh, 290px);
+  gap: clamp(8px, 1.15vw, 18px);
+}
+.mission-tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: flex-start;
+  overflow: hidden;
+  isolation: isolate;
+  container-type: size;
+  background: #11232b;
+  border-radius: 4px;
+  border: 1px solid #fff7e550;
+  padding: clamp(9px, 1.25vw, 20px);
+  text-align: left;
+  text-shadow: 0 1px 5px #000;
+}
+.mission-art {
+  position: absolute;
+  z-index: -2;
+  top: 47%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  /* Crop the six frames from one atlas with a little bleed around each. */
+  width: max(103cqw, 161cqh);
+  aspect-ratio: 1.5;
+  background-size: 200% 300%;
+}
+.mission-tile::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background:
+    linear-gradient(140deg, #07151cad, transparent 35%),
+    linear-gradient(transparent 39%, #06131b45 58%, #05121af2 100%);
+}
+.mission-number {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: #ffda9f;
+  font:
+    bold clamp(13px, 1.35vw, 22px)/1 Arial,
+    sans-serif;
+  letter-spacing: 0.05em;
+}
+.mission-number svg {
+  color: #fff;
+  background: #21574b;
+  border-radius: 50%;
+  padding: 1px;
+}
+.mission-tile strong {
+  font-size: clamp(14px, 1.65vw, 26px);
+  line-height: 1.06;
+  letter-spacing: -0.025em;
+}
+.mission-tile:is(:hover, :focus-visible) {
+  border-color: var(--signal);
+  box-shadow: 0 0 0 1px var(--signal);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .mission-art {
+    transition: scale 0.35s;
+    transform-origin: 0 0;
+  }
+  .mission-tile:is(:hover, :focus-visible) .mission-art {
+    scale: 1.055;
+  }
+}
+@media (orientation: landscape) and (max-height: 520px) {
+  .mission-layout {
+    padding-inline: max(3vw, env(safe-area-inset-left))
+      max(3vw, env(safe-area-inset-right));
+    gap: 2.5vw;
+  }
+  .campaign-tile {
+    font-size: clamp(12px, 1.9vw, 17px);
+  }
+  .mission-grid {
+    grid-auto-rows: clamp(92px, 32dvh, 155px);
+  }
+  .mission-tile {
+    padding: 8px;
+  }
+  .mission-tile strong {
+    font-size: clamp(13px, 1.9vw, 17px);
+  }
+}
+@media (orientation: portrait), (max-width: 540px) {
+  .mission-layout {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: center;
+    gap: 2.4dvh;
+    padding-top: calc(10dvh + env(safe-area-inset-top));
+    padding-bottom: max(3dvh, env(safe-area-inset-bottom));
+  }
+  .mission-intro h1 {
+    font-size: min(14vw, 8.7dvh);
+    white-space: nowrap;
+  }
+  .mission-intro h1 span {
+    display: inline;
+  }
+  .mission-intro p {
+    margin: 1.6dvh 0;
+  }
+  .mission-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-rows: clamp(86px, 18dvh, 32vw);
+  }
+  .campaign-tile,
+  .mission-restart {
+    width: 100%;
+  }
+  .mission-tile strong {
+    font-size: clamp(15px, 4vw, 23px);
+  }
+  .mission-number {
+    font-size: 16px;
+  }
+  .touch-menu-hint {
+    display: block;
+    font-size: 12px;
+    margin-top: 8px;
+    text-align: center;
+  }
+}
+@media (orientation: portrait) and (max-height: 680px) {
+  .mission-layout {
+    gap: 10px;
+    padding-bottom: 8px;
+  }
+  .mission-intro h1 {
+    font-size: 6.8dvh;
+  }
+  .mission-intro p {
+    margin: 6px 0;
+  }
+  .mission-grid {
+    grid-auto-rows: max(74px, 15.7dvh);
+  }
+  .mission-picker h2 {
+    margin-bottom: 6px;
+  }
+  .touch-menu-hint {
+    display: none;
+  }
+}

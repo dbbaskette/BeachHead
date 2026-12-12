@@ -9,7 +9,7 @@ export const viewport: Viewport = {
 export const metadata: Metadata = {
   title: 'Beach Head — Battle Stations',
   description:
-    'Take command of the forward guns. A focused 3D naval combat game inspired by the 1983 classic.',
+    'Play six 3D missions across sea, sky and land in a fictional Normandy campaign.',
 };
 export default function RootLayout({
   children,

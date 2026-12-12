@@ -1,3 +1,4 @@
+import { loadChannelSky } from '../channel-sky';
 import * as THREE from 'three';
 import { Sky } from 'three/addons/objects/Sky.js';
 
@@ -101,5 +102,6 @@ export function bakeCoastalEnvironment(
   if (showSunDisc && prev !== undefined) showSunDisc.value = prev;
   env.dispose();
   pmrem.dispose();
+  loadChannelSky(sky.material, sky.name === 'beach-assault-sky');
   return target;
 }

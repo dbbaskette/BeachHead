@@ -1,7 +1,12 @@
 import { useSyncExternalStore } from 'react';
 
 /** Player preferences shared by every stage and kept between visits. */
-export type Settings = { muted: boolean; reducedMotion: boolean };
+export type TouchResponse = 'Fine' | 'Normal' | 'Quick';
+export type Settings = {
+  muted: boolean;
+  reducedMotion: boolean;
+  response?: TouchResponse;
+};
 /** Only what the player has chosen; an absent key follows its default. */
 export type SavedSettings = Partial<Settings>;
 
@@ -19,7 +24,9 @@ export function parseSettings(raw: string | null | undefined): SavedSettings {
   try {
     const value: unknown = JSON.parse(raw);
     if (!value || typeof value !== 'object') return saved;
-    const { muted, reducedMotion } = value as Record<string, unknown>;
+    const { muted, reducedMotion, response } = value as Record<string, unknown>;
+    if (response === 'Fine' || response === 'Normal' || response === 'Quick')
+      saved.response = response;
     if (typeof muted === 'boolean') saved.muted = muted;
     if (typeof reducedMotion === 'boolean') saved.reducedMotion = reducedMotion;
   } catch {
@@ -28,14 +35,18 @@ export function parseSettings(raw: string | null | undefined): SavedSettings {
   return saved;
 }
 
-export const serializeSettings = ({ muted, reducedMotion }: SavedSettings) =>
-  JSON.stringify({ muted, reducedMotion });
+export const serializeSettings = ({
+  muted,
+  reducedMotion,
+  response,
+}: SavedSettings) => JSON.stringify({ muted, reducedMotion, response });
 
 /** Camera motion follows the system preference until the player chooses. */
 export const resolveSettings = (
   saved: SavedSettings,
   prefersReducedMotion: boolean,
 ): Settings => ({
+  ...(saved.response && { response: saved.response }),
   muted: saved.muted ?? DEFAULT_SETTINGS.muted,
   reducedMotion: saved.reducedMotion ?? prefersReducedMotion,
 });
@@ -69,6 +80,7 @@ export function createSettingsStore(host: SettingsHost) {
     }
     const value = resolveSettings(next, prefersReducedMotion);
     if (
+      value.response === current.response &&
       value.muted === current.muted &&
       value.reducedMotion === current.reducedMotion
     )
@@ -149,4 +161,9 @@ const serverSettings = () => DEFAULT_SETTINGS;
  */
 export function useSettings(store: SettingsStore = settings): Settings {
   return useSyncExternalStore(store.subscribe, store.get, serverSettings);
+}
+
+export function touchGain() {
+  const response = settings.get().response;
+  return response === 'Fine' ? 0.65 : response === 'Quick' ? 1.4 : 1;
 }
