@@ -16,20 +16,25 @@ import {
   ArrowUpRight,
   Video,
   TriangleAlert,
+  Timer,
+  ArrowUp,
+  ArrowDown,
 } from 'lucide-react';
 import { TouchControls, useTouchLayout } from './touch-controls';
 import { TouchDrag } from '@/lib/touch-input';
-import { AirControls } from '@/lib/air/input';
+import { AirControls, flightPad, flightSwipe } from '@/lib/air/input';
 import { createAirBattle, startAirBattle, stepAir } from '@/lib/air/simulation';
 import {
   steerToLane,
   steerRelative,
   settleFlight,
   APPROACH_SECONDS,
+  MIN_ALTITUDE,
+  MAX_ALTITUDE,
   BOMBS_PER_PASS,
   passSeconds,
 } from '@/lib/air/flight';
-import type { AirBattle, TargetKind } from '@/lib/air/types';
+import type { AirBattle, FlightMode, TargetKind } from '@/lib/air/types';
 import type { AirScene, AirView } from '@/lib/air/scene';
 import type { AirAudio } from '@/lib/air/audio';
 import { TouchResponsePicker } from './touch-response';
@@ -47,6 +52,7 @@ const names: Record<TargetKind, string> = {
 };
 type Kill = { id: number; label: string; score: number; streak: number };
 
+const FOCUS_SPEED = 0.65;
 const passes = ['Across the bay', 'Along the beach', 'Break the landing'];
 function snapshot(b: AirBattle, notice = { text: '', until: 0 }) {
   const falling = b.projectiles.filter((p) => p.kind === 'bomb').length;
@@ -61,6 +67,11 @@ function snapshot(b: AirBattle, notice = { text: '', until: 0 }) {
         : b.phase === 'approach'
           ? 0
           : 100,
+    altitude: Math.round(b.aircraft.position.y),
+    vertical:
+      Math.abs(b.aircraft.velocity.y) < 0.35
+        ? 0
+        : Math.sign(b.aircraft.velocity.y),
     health: Math.ceil(b.health),
     bombs: b.bombs,
     cycling: b.bombCooldown > 0,
@@ -127,11 +138,15 @@ export default function AirGame({
     [diagnostics, setDiagnostics] = useState('');
   const { muted, reducedMotion: steady } = useSettings();
   const touch = useTouchLayout();
-  const [level, setLevel] = useState(true);
-  const levelFlight = useRef(false);
+  const [mode, setMode] = useState<FlightMode>('smooth');
+  const [focus, setFocus] = useState(false);
+  const flightSettings = useRef({ mode, focus });
   useEffect(() => {
-    levelFlight.current = touch && level;
-  }, [touch, level]);
+    flightSettings.current = {
+      mode: touch ? mode : 'full',
+      focus: touch && focus,
+    };
+  }, [touch, mode, focus]);
   const touchFiring = useRef(new TouchHold());
   const wakeRef = useRef<() => void>(() => {});
   const redrawRef = useRef<() => void>(() => {});
@@ -166,6 +181,7 @@ export default function AirGame({
   const start = () => {
     resetInput();
     notice.current = { text: '', until: 0 };
+    setFocus(false);
     setKills([]);
     battle.current = startAirBattle();
     scene.current?.reset();
@@ -186,6 +202,7 @@ export default function AirGame({
       last = 0,
       hudTime = 0,
       accumulator = 0,
+      hitUntil = 0,
       lockedOn: string | null = null;
     const input = controls.current;
     const debug = new URLSearchParams(window.location.search).has(
@@ -267,17 +284,24 @@ export default function AirGame({
           };
           const tick = (now: number) => {
             if (cancelled) return;
-            const frameMs = last ? now - last : 0,
-              dt = Math.min(frameMs / 1000, 0.1);
-            last = now;
             const b = battle.current;
+            const { mode, focus } = flightSettings.current;
+            const frameMs = last ? now - last : 0;
+            const dt =
+              Math.min(frameMs / 1000, 0.1) *
+              (focus && b.phase === 'attack' ? FOCUS_SPEED : 1);
+            last = now;
             const before = b.status;
             if (b.status === 'playing') {
               accumulator += dt;
               while (accumulator >= 1 / 60) {
                 const sample = controls.current.sample();
                 const events = stepAir(b, {
-                  level: levelFlight.current && !sample.y,
+                  steering:
+                    sample.y !== controls.current.pad.y ||
+                    sample.x !== controls.current.pad.x
+                      ? 'full'
+                      : mode,
                   x: sample.x + dragOffset.current.x,
                   y: sample.y + dragOffset.current.y,
                   fire: touchFiring.current.sample() || sample.fire,
@@ -286,6 +310,7 @@ export default function AirGame({
                 for (const event of events) {
                   scene.current?.event(event);
                   audio.current?.event(event, b);
+                  if (event.type === 'hit') hitUntil = now + 145;
                   if (event.type === 'bomb-release') {
                     notice.current = {
                       text: 'Bomb away',
@@ -294,7 +319,11 @@ export default function AirGame({
                     publish();
                   } else if (event.type === 'impact' && event.bomb) {
                     notice.current = {
-                      text: event.water ? 'Splash' : 'Impact',
+                      text: event.damaged
+                        ? 'Target hit'
+                        : event.water
+                          ? 'Splash'
+                          : 'Ground impact',
                       until: b.time + 1,
                     };
                     publish();
@@ -303,6 +332,7 @@ export default function AirGame({
                     publish();
                     // Keep the steering finger captured as the approach countdown ends.
                     if (b.phase === 'attack' && b.pass === 0) continue;
+                    setFocus(false);
                     controls.current.pad = { x: 0, y: 0 };
                     touchFiring.current.clear();
                     drag.current.clear();
@@ -348,6 +378,10 @@ export default function AirGame({
             );
             const flying = b.phase === 'approach' || b.phase === 'attack';
             const showSights = b.status === 'playing' && flying;
+            gunSight.current?.classList.toggle(
+              'air-hit-confirmed',
+              now < hitUntil,
+            );
             const lock = showSights
               ? (scene.current?.bombTarget ?? null)
               : null;
@@ -497,19 +531,40 @@ export default function AirGame({
       const delta = drag.current.move(e.pointerId, e.clientX, e.clientY);
       if (delta && dragOrigin.current) {
         const dx = e.clientX - dragOrigin.current.x;
-        const dy = dragOrigin.current.y - e.clientY;
-        if (!dragOrigin.current.moved) {
+        const dy = e.clientY - dragOrigin.current.y;
+        const first = !dragOrigin.current.moved;
+        if (first) {
           if (Math.hypot(dx, dy) < 6) return;
           dragOrigin.current.moved = true;
-          settleFlight(battle.current);
+          if (mode !== 'smooth') settleFlight(battle.current);
         }
-        if (level) {
-          // Swipe to pick a lane. Holding a finger still never adds more steering.
+        if (mode === 'smooth') {
+          const gain = touchGain();
+          const current = flightSwipe(dx, dy, gain);
+          const previous = first
+            ? { x: 0, y: 0 }
+            : flightSwipe(dx - delta.x, dy - delta.y, gain);
+          // A vertical swipe can change height without cancelling a tapped lane.
+          if ((!previous.x && current.x) || (!previous.y && current.y))
+            settleFlight(
+              battle.current,
+              mode,
+              !previous.x && !!current.x,
+              !previous.y && !!current.y,
+            );
+          steerRelative(
+            battle.current,
+            current.x - previous.x,
+            current.y - previous.y,
+          );
+          return;
+        }
+        if (mode === 'level') {
           steerRelative(battle.current, delta.x * touchGain() * 0.55, 0);
           return;
         }
         const reach = (Math.min(rect.width, rect.height) * 0.2) / touchGain();
-        dragOffset.current = { x: dx / reach, y: dy / reach };
+        dragOffset.current = { x: dx / reach, y: -dy / reach };
       }
       return;
     }
@@ -526,7 +581,7 @@ export default function AirGame({
   const endDrag = (id: number, tap?: React.PointerEvent<HTMLDivElement>) => {
     if (!drag.current.end(id)) return;
     if (dragOrigin.current?.moved) {
-      if (!level || !tap) settleFlight(battle.current);
+      if (mode === 'full' || !tap) settleFlight(battle.current);
     } else if (tap && scene.current) {
       const rect = tap.currentTarget.getBoundingClientRect();
       const point = scene.current.pick(
@@ -718,7 +773,9 @@ export default function AirGame({
                 <dt>Fly</dt>
                 <dd>
                   {touch
-                    ? 'Steer left or right. Swipe or tap to set a course. Change altitude controls in Pause.'
+                    ? mode === 'level'
+                      ? 'Steer left or right. Tap the water to set a course.'
+                      : 'Slide up to climb, down to dive. Tap the water to set a course.'
                     : 'Move the mouse or use WASD / arrows to steer the plane'}
                 </dd>
               </div>
@@ -748,7 +805,9 @@ export default function AirGame({
             <p className="air-tip">
               Bombs fall with the plane’s momentum. Green DROP marks a chance to
               hit. Red rings warn of flak. Four bombs per pass.
-              {touch ? '' : ' Press C for the cockpit view.'}
+              {touch
+                ? ' Tap Focus to slow time during a pass.'
+                : ' Press C for the cockpit view.'}
             </p>
             <button className="air-primary" disabled={!loaded} onClick={start}>
               <Plane size={20} />
@@ -775,7 +834,9 @@ export default function AirGame({
               (hud.commandDestroyed
                 ? 'Command transport destroyed — survive the exit'
                 : hud.phase === 'approach'
-                  ? 'Approach · steer the plane to line up your pass'
+                  ? touch && mode !== 'level'
+                    ? 'Slide up to climb · down to dive'
+                    : 'Approach · steer the plane to line up your pass'
                   : hud.phase === 'turn'
                     ? 'Racks reloaded · lining up the next pass'
                     : hud.phase === 'exit'
@@ -807,20 +868,28 @@ export default function AirGame({
           </ul>
           {hud.flak && attack && (
             <p className="air-flak-warning">
-              <TriangleAlert size={15} /> Flak — slide clear of the red ring
+              <TriangleAlert size={15} />{' '}
+              {touch ? 'Flak · evade' : 'Flak — slide clear of the red ring'}
             </p>
           )}
           {touch ? (
             <>
               <TouchControls
                 key={hud.phase === 'approach' ? 'attack' : hud.phase}
-                horizontal={level}
-                aimLabel={level ? 'Steer' : 'Fly'}
+                horizontal={mode === 'level'}
+                mapAxis={mode === 'smooth' ? flightPad : undefined}
+                aimLabel={mode === 'level' ? 'Steer' : 'Fly'}
                 aimAriaLabel="Flight control pad"
                 onAim={(axis) => {
                   const pad = controls.current.pad;
-                  if (!!(axis.x || axis.y) !== !!(pad.x || pad.y))
-                    settleFlight(battle.current, level);
+                  const horizontal = !!axis.x !== !!pad.x;
+                  const vertical = !!axis.y !== !!pad.y;
+                  if (mode === 'smooth') {
+                    if (horizontal || vertical)
+                      settleFlight(battle.current, mode, horizontal, vertical);
+                  } else if (!!(axis.x || axis.y) !== !!(pad.x || pad.y)) {
+                    settleFlight(battle.current, mode);
+                  }
                   controls.current.pad = { x: axis.x, y: -axis.y };
                 }}
                 onFire={(held) => touchFiring.current.set(held)}
@@ -851,6 +920,52 @@ export default function AirGame({
                   value={hud.heat}
                 />
               </TouchControls>
+              {(attack || hud.phase === 'approach') && (
+                <div className="air-flight-tools">
+                  <div
+                    className="air-altitude"
+                    aria-label={`Altitude ${hud.altitude} metres`}
+                  >
+                    <span>ALT</span>
+                    <b>{hud.altitude} m</b>
+                    {hud.vertical > 0 ? (
+                      <ArrowUp size={14} />
+                    ) : hud.vertical < 0 ? (
+                      <ArrowDown size={14} />
+                    ) : (
+                      <i />
+                    )}
+                    <div>
+                      <span
+                        style={{
+                          width: `${(100 * (hud.altitude - MIN_ALTITUDE)) / (MAX_ALTITUDE - MIN_ALTITUDE)}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                  {attack && (
+                    <button
+                      type="button"
+                      aria-label="Focus · slow time"
+                      aria-pressed={focus}
+                      onContextMenu={(e) => e.preventDefault()}
+                      onPointerDown={(e) => {
+                        if (e.button !== 0) return;
+                        e.preventDefault();
+                        setFocus((v) => !v);
+                      }}
+                      onClick={(e) => {
+                        if (e.detail === 0) setFocus((v) => !v);
+                      }}
+                    >
+                      <Timer size={18} />
+                      <span>
+                        Focus<small>{focus ? '0.65×' : 'Slow time'}</small>
+                      </span>
+                    </button>
+                  )}
+                </div>
+              )}
               <button className="air-bomb-button" {...bombButton}>
                 <Bomb />
                 <span>
@@ -954,14 +1069,19 @@ export default function AirGame({
               </div>
             )}
             {touch && hud.status === 'paused' && (
-              <div>
-                <label className="air-level">
-                  <input
-                    type="checkbox"
-                    checked={level}
-                    onChange={(e) => setLevel(e.target.checked)}
-                  />
-                  Level flight · steer left and right only
+              <div className="air-controls-pickers">
+                <label className="touch-response">
+                  <Plane size={15} aria-hidden="true" />
+                  <span>Flight</span>
+                  <select
+                    aria-label="Flight controls"
+                    value={mode}
+                    onChange={(e) => setMode(e.target.value as FlightMode)}
+                  >
+                    <option value="smooth">Smooth</option>
+                    <option value="level">Level only</option>
+                    <option value="full">Full range</option>
+                  </select>
                 </label>
                 <TouchResponsePicker />
               </div>

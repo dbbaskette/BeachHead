@@ -1,4 +1,4 @@
-import type { Aircraft, AirBattle, AirInput, Vec3 } from './types';
+import type { Aircraft, AirBattle, AirInput, FlightMode, Vec3 } from './types';
 export const SPEED = 65;
 export const CORRIDOR = 220;
 export const MIN_ALTITUDE = 34;
@@ -98,15 +98,26 @@ export function steerToLane(b: AirBattle, worldX: number) {
     CORRIDOR,
   );
 }
-export function settleFlight(b: AirBattle, level = false) {
+export function settleFlight(
+  b: AirBattle,
+  mode: FlightMode = 'full',
+  horizontal = true,
+  vertical = true,
+) {
   const f = b.aircraft;
   // Leave room for a short, critically damped coast when the pad centers.
-  f.desiredOffset = clamp(
-    f.offset + (level ? f.lateralSpeed / 8 : 0),
-    -CORRIDOR,
-    CORRIDOR,
-  );
-  b.aircraft.desiredAltitude = b.aircraft.position.y;
+  if (horizontal)
+    f.desiredOffset = clamp(
+      f.offset + (mode !== 'full' ? f.lateralSpeed / 8 : 0),
+      -CORRIDOR,
+      CORRIDOR,
+    );
+  if (vertical)
+    f.desiredAltitude = clamp(
+      f.position.y + (mode === 'smooth' ? f.velocity.y / 8 : 0),
+      MIN_ALTITUDE,
+      MAX_ALTITUDE,
+    );
 }
 export function fly(b: AirBattle, input: AirInput, dt: number) {
   const f = b.aircraft,
@@ -127,46 +138,60 @@ export function fly(b: AirBattle, input: AirInput, dt: number) {
     f.velocity = { x: 0, y: 0, z: 0 };
     return;
   }
+  const smooth = input.steering === 'smooth';
+  const steady = smooth || input.steering === 'level';
+  // Keep the nose below the horizon during a climb, with extra travel
+  // available on the way down for a late correction.
+  const climb = 7,
+    dive = 11;
   if (b.phase !== 'exit') {
     f.desiredOffset = clamp(
-      input.level && input.x
+      steady && input.x
         ? f.offset + clamp(input.x, -1, 1) * 10
         : f.desiredOffset + clamp(input.x, -1, 1) * 65 * dt,
       -CORRIDOR,
       CORRIDOR,
     );
     f.desiredAltitude = clamp(
-      input.level
-        ? f.desiredAltitude
-        : f.desiredAltitude + clamp(input.y, -1, 1) * 24 * dt,
+      smooth && input.y
+        ? f.position.y +
+            (clamp(input.y, -1, 1) * (input.y > 0 ? climb : dive)) / 4
+        : steady
+          ? f.desiredAltitude
+          : f.desiredAltitude + clamp(input.y, -1, 1) * 24 * dt,
       MIN_ALTITUDE,
       MAX_ALTITUDE,
     );
   }
-  // A level thumb pad requests a speed directly. Ease out on release without
+  // A steady thumb pad requests a speed directly. Ease out on release without
   // banking back toward the point where the player lifted their thumb.
   const desired = clamp(
-    (f.desiredOffset - f.offset) * (input.level ? 4 : 2.4),
+    (f.desiredOffset - f.offset) * (steady ? 4 : 2.4),
     -45,
     45,
   );
   f.lateralSpeed = mix(
     f.lateralSpeed,
     desired,
-    1 - Math.exp(-dt * (input.level ? 16 : 5)),
+    1 - Math.exp(-dt * (steady ? 16 : 5)),
   );
-  const vy = clamp((f.desiredAltitude - f.position.y) * 2, -20, 20);
+  const gap = f.desiredAltitude - f.position.y;
+  const vy = smooth
+    ? mix(f.velocity.y, clamp(gap * 4, -dive, climb), 1 - Math.exp(-dt * 16))
+    : clamp(gap * 2, -20, 20);
   f.offset = clamp(f.offset + f.lateralSpeed * dt, -CORRIDOR, CORRIDOR);
   f.position.x = CENTERS[b.pass] + Math.cos(route) * f.offset;
-  f.position.y = clamp(f.position.y + vy * dt, MIN_ALTITUDE, MAX_ALTITUDE);
+  const oldHeight = f.position.y;
+  f.position.y = clamp(oldHeight + vy * dt, MIN_ALTITUDE, MAX_ALTITUDE);
   f.position.z -= Math.cos(route) * SPEED * dt;
   f.velocity = {
     x: Math.cos(route) * f.lateralSpeed,
-    y: vy,
+    y: smooth && dt > 0 ? (f.position.y - oldHeight) / dt : vy,
     z: -Math.cos(route) * SPEED,
   };
   f.heading = route + Math.atan2(f.lateralSpeed, SPEED);
-  const pitch = b.phase === 'exit' ? 0 : RUN_PITCH + Math.atan2(vy, SPEED);
-  f.pitch = mix(f.pitch, pitch, 1 - Math.exp(-dt * 4));
+  const pitch =
+    b.phase === 'exit' ? 0 : RUN_PITCH + Math.atan2(f.velocity.y, SPEED);
+  f.pitch = mix(f.pitch, pitch, 1 - Math.exp(-dt * (smooth ? 8 : 4)));
   f.bank = mix(f.bank, -f.lateralSpeed / 90, 1 - Math.exp(-dt * 5));
 }

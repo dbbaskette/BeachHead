@@ -171,10 +171,16 @@ export function damageTarget(
   }
 }
 export function bombBlast(b: AirBattle, p: Vec3, events: AirEvent[]) {
+  let damaged = false;
   for (const t of b.targets) {
+    if (!t.active || t.health <= 0) continue;
     const dx = Math.max(0, Math.abs(t.position.x - p.x) - t.half.x),
       dz = Math.max(0, Math.abs(t.position.z - p.z) - t.half.z);
     const d = Math.hypot(dx, dz);
-    if (d < BLAST_RADIUS) damageTarget(b, t, 220 * (1 - d / 65), events, p);
+    if (d < BLAST_RADIUS) {
+      damageTarget(b, t, 220 * (1 - d / 65), events, p);
+      damaged = true;
+    }
   }
+  return damaged;
 }

@@ -2201,14 +2201,6 @@ kbd {
 .air-touch .air-bomb-button svg {
   width: 18px;
 }
-.air-touch .air-altitude {
-  position: absolute;
-  left: 22px;
-  bottom: calc(var(--station-bottom) + 124px);
-  font-size: 11px;
-  color: #e5e9d6;
-  pointer-events: none;
-}
 .air-touch .air-briefing {
   inset: calc(var(--flight-header-height) + 11px) 4%
     max(10px, env(safe-area-inset-bottom));
@@ -2306,9 +2298,6 @@ kbd {
   .air-touch .air-bomb-button {
     bottom: calc(var(--station-bottom) + 98px);
     min-height: 44px;
-  }
-  .air-touch .air-altitude {
-    bottom: calc(var(--station-bottom) + 94px);
   }
   .air-instruments {
     padding: 8px 16px;

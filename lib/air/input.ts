@@ -1,4 +1,29 @@
 import type { AirInput } from './types';
+// A diagonal thumb movement shouldn't turn a small vertical correction
+// into a large one. Measure each axis separately, with more slack in pitch.
+export function flightPad(
+  dx: number,
+  dy: number,
+  radius: number,
+  gain: number,
+) {
+  function axis(pixels: number, slack: number, reach: number) {
+    const distance = Math.abs(pixels) - slack;
+    if (distance <= 0) return 0;
+    return (
+      Math.sign(pixels) *
+      Math.min(1, distance / (reach - slack)) ** (1.65 / gain)
+    );
+  }
+  return { x: axis(dx, 6, radius), y: axis(dy, 9, radius - 4) };
+}
+
+/** Ignore the first few pixels of a swipe without losing slow, small moves. */
+export function flightSwipe(dx: number, dy: number, gain: number) {
+  const beyond = (value: number, margin: number) =>
+    Math.sign(value) * Math.max(0, Math.abs(value) - margin);
+  return { x: beyond(dx, 5) * gain * 0.55, y: beyond(dy, 10) * gain * 0.75 };
+}
 export class AirControls {
   keys = new Set<string>();
   pad = { x: 0, y: 0 };
