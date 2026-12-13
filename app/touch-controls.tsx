@@ -25,6 +25,7 @@ export function TouchControls({
   onAim,
   onAimDrag,
   horizontal = false,
+  mapAxis = thumbAxis,
   aimLabel,
   aimAriaLabel,
   onFire,
@@ -37,6 +38,7 @@ export function TouchControls({
   onAim: (axis: TouchAxis) => void;
   onAimDrag?: (delta: TouchAxis) => void;
   horizontal?: boolean;
+  mapAxis?: (dx: number, dy: number, radius: number, gain: number) => TouchAxis;
   aimLabel?: string;
   aimAriaLabel?: string;
   onFire: (held: boolean) => void;
@@ -83,7 +85,7 @@ export function TouchControls({
     const scale = distance > 32 ? 32 / distance : 1;
     setStick({ x: dx * scale, y: dy * scale });
     if (callbacks.current.onAimDrag) callbacks.current.onAimDrag(delta);
-    else callbacks.current.onAim(thumbAxis(dx, dy, 42, touchGain()));
+    else callbacks.current.onAim(mapAxis(dx, dy, 42, touchGain()));
   };
   return (
     <div className="touch-controls" aria-label="Touch combat controls">

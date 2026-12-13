@@ -52,8 +52,9 @@ export type FlakShot = {
   age: number;
   fuse: number;
 };
+export type FlightMode = 'smooth' | 'level' | 'full';
 export type AirInput = {
-  level?: boolean;
+  steering?: FlightMode;
   x: number;
   y: number;
   fire: boolean;
@@ -62,7 +63,13 @@ export type AirInput = {
 export type AirEvent =
   | { type: 'guns'; points: Vec3[] }
   | { type: 'bomb-release'; position: Vec3 }
-  | { type: 'impact'; position: Vec3; water: boolean; bomb: boolean }
+  | {
+      type: 'impact';
+      position: Vec3;
+      water: boolean;
+      bomb: boolean;
+      damaged: boolean;
+    }
   | {
       type: 'destroyed';
       position: Vec3;

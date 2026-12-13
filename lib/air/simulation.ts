@@ -118,7 +118,8 @@ export function stepAir(
     p.position = projectilePoint(p, p.age);
     const hit = firstSurface(previous, p.position, targets, dt, dt);
     if (hit) {
-      if (p.kind === 'bomb') bombBlast(b, hit.position, events);
+      let damaged = false;
+      if (p.kind === 'bomb') damaged = bombBlast(b, hit.position, events);
       else if (hit.target) {
         const target = b.targets.find((t) => t.id === hit.target!.id)!;
         // The transport's plating shrugs off most gunfire: it is a bombing target.
@@ -129,6 +130,7 @@ export function stepAir(
           events,
           hit.position,
         );
+        damaged = true;
         b.hits++;
         events.push({
           type: 'hit',
@@ -141,6 +143,7 @@ export function stepAir(
         position: hit.position,
         water: hit.water,
         bomb: p.kind === 'bomb',
+        damaged,
       });
     }
     if (hit || p.age >= p.life) b.projectiles.splice(i, 1);

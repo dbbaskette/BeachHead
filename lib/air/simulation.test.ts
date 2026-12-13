@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import * as THREE from 'three';
 import { createAirBattle, startAirBattle, stepAir } from './simulation';
 import { NEUTRAL } from './types';
+import { flightPad, flightSwipe } from './input';
 import {
   bombSolution,
   CONVERGENCE,
@@ -19,6 +20,8 @@ import {
   steerToLane,
   CORRIDOR,
   CRUISE_ALTITUDE,
+  MIN_ALTITUDE,
+  MAX_ALTITUDE,
   GUNS,
   RACKS,
   hardpoint,
@@ -350,20 +353,102 @@ void test('one tap changes course once and the first boat crosses the natural dr
 void test('level steering ignores vertical drift and eases to a stop without reversing', () => {
   const b = startAirBattle();
   for (let i = 0; i < 60; i++)
-    stepAir(b, { ...NEUTRAL, level: true, x: 0.8, y: 1 });
+    stepAir(b, { ...NEUTRAL, steering: 'level', x: 0.8, y: 1 });
   assert.equal(b.aircraft.position.y, CRUISE_ALTITUDE);
   const start = b.aircraft.offset;
   assert.ok(start > 20);
-  settleFlight(b, true);
+  settleFlight(b, 'level');
   for (let i = 0; i < 90; i++) {
     const previous = b.aircraft.offset;
-    stepAir(b, { ...NEUTRAL, level: true });
+    stepAir(b, { ...NEUTRAL, steering: 'level' });
     assert.ok(b.aircraft.offset >= previous - 1e-6);
   }
   assert.ok(b.aircraft.offset - start < 5);
   assert.ok(Math.abs(b.aircraft.lateralSpeed) < 0.02);
   steerRelative(b, -45, 0);
   const lane = b.aircraft.desiredOffset;
-  for (let i = 0; i < 120; i++) stepAir(b, { ...NEUTRAL, level: true });
+  for (let i = 0; i < 120; i++) stepAir(b, { ...NEUTRAL, steering: 'level' });
   assert.ok(Math.abs(b.aircraft.offset - lane) < 0.01);
+});
+
+void test('smooth thumb movement separates both axes and eases out at the selected altitude', () => {
+  const b = startAirBattle();
+  const f = b.aircraft;
+  const neutral = { ...NEUTRAL, steering: 'smooth' } as const;
+  for (const gain of [0.65, 1, 1.4]) {
+    const x = flightPad(28, 8, 42, gain);
+    const y = flightPad(4, -22, 42, gain);
+    assert.ok(x.x > 0 && x.y === 0 && y.x === 0 && y.y < 0);
+    assert.deepEqual(flightPad(28, -22, 42, gain), { x: x.x, y: y.y });
+    assert.ok(Math.abs(y.y) < Math.abs(flightPad(4, -34, 42, gain).y));
+  }
+  steerToLane(b, f.position.x + 65);
+  const target = f.desiredOffset;
+  const swipe = flightSwipe(3, -65, 1);
+  settleFlight(b, 'smooth', false, true);
+  steerRelative(b, swipe.x, swipe.y);
+  for (let i = 0; i < 180; i++) stepAir(b, neutral);
+  assert.ok(Math.abs(f.offset - target) < 0.1);
+  assert.ok(f.position.y > CRUISE_ALTITUDE + 10);
+  const pad = flightPad(0, 30, 42, 1);
+  for (let i = 0; i < 60; i++) stepAir(b, { ...neutral, y: -pad.y });
+  const release = f.position.y;
+  assert.ok(f.velocity.y < -4 && f.velocity.y > -8);
+  settleFlight(b, 'smooth', false, true);
+  for (let i = 0; i < 90; i++) {
+    const oldHeight = f.position.y;
+    stepAir(b, neutral);
+    assert.ok(f.position.y <= oldHeight + 1e-6);
+  }
+  assert.ok(release - f.position.y < 1);
+  assert.ok(Math.abs(f.velocity.y) < 0.01);
+  assert.equal(b.bombs, BOMBS_PER_PASS);
+  assert.equal(b.shots, 0);
+});
+
+void test('smooth altitude stays bounded and the pad can immediately reverse at either limit', () => {
+  const b = startAirBattle();
+  for (const y of [1, -1]) {
+    const input = { ...NEUTRAL, steering: 'smooth', y } as const;
+    for (let i = 0; i < 1050; i++) stepAir(b, input);
+    const f = b.aircraft;
+    assert.ok(
+      Math.abs(f.position.y - (y === 1 ? MAX_ALTITUDE : MIN_ALTITUDE)) < 0.01,
+    );
+    assert.ok(Math.abs(f.velocity.y) < 0.01);
+    stepAir(b, { ...input, y: -y });
+    assert.ok(f.velocity.y * y < 0);
+  }
+});
+
+void test('a vertical correction rescues a late mobile drop and a damaging splash registers as a hit', () => {
+  function play(pixels: number) {
+    const b = startAirBattle();
+    const boat = b.targets[1];
+    const pad = flightPad(0, pixels, 42, 1);
+    const release = 568; // Late for level flight, before the next boat enters range.
+    for (let i = 0; i < 900; i++) {
+      if (i === 265) steerToLane(b, boat.position.x);
+      if (i === release + 3) settleFlight(b, 'smooth', false, true);
+      const events = stepAir(b, {
+        ...NEUTRAL,
+        steering: 'smooth',
+        y: i > 510 && i < release + 3 ? -pad.y : 0,
+        bomb: i === release,
+      });
+      const impact = events.find((e) => e.type === 'impact' && e.bomb);
+      if (impact?.type === 'impact') {
+        assert.equal(b.bombs, BOMBS_PER_PASS - 1);
+        assert.equal(b.shots, 0);
+        return {
+          damaged: impact.damaged,
+          water: impact.water,
+          sunk: boat.health <= 0,
+        };
+      }
+    }
+    assert.fail('expected one manual drop');
+  }
+  assert.deepEqual(play(0), { damaged: false, water: true, sunk: false });
+  assert.deepEqual(play(30), { damaged: true, water: true, sunk: true });
 });
