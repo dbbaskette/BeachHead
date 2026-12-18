@@ -84,7 +84,7 @@ function cut(source: T.BufferGeometry, planes: T.Plane[]) {
   return result;
 }
 
-/** A recess in wall-local coordinates. Its back remains solid cover until collapse. */
+/** A second direct hit cuts the same opening through both walls. */
 function opening(c: Cover, hit: Breach) {
   const { at, normal: n, radius: r } = hit;
   const width = n.x ? c.d : c.w;
@@ -117,8 +117,8 @@ function opening(c: Cover, hit: Breach) {
       new T.Vector3(Math.cos(angle) * size, Math.sin(angle) * size * 0.88, 0),
     );
   });
-  // Make a convex cutter from the outline, limited to this wall's thickness.
-  const planes = [new T.Plane(new T.Vector3(0, 0, -1), -0.95)];
+  const depth = hit.through ? (n.x ? c.w : c.d) : 0;
+  const planes = depth ? [] : [new T.Plane(new T.Vector3(0, 0, -1), -0.95)];
   for (let i = 0; i < rim.length; i++) {
     const a = rim[i],
       b = rim[(i + 1) % rim.length];
@@ -129,7 +129,7 @@ function opening(c: Cover, hit: Breach) {
       );
   }
   planes.forEach((p) => p.applyMatrix4(matrix));
-  return { matrix, planes, rim, random, y, clampToWall };
+  return { matrix, planes, rim, random, y, clampToWall, depth };
 }
 
 // One coloured batch for the dark interior, exposed courses, splintered
@@ -187,11 +187,16 @@ function lining(h: ReturnType<typeof opening>) {
     add(g, tint);
     chips.length = 0;
   }
-  const rear = rim.map((p) => p.clone().multiplyScalar(0.84).setZ(-1.65));
+  const rear = rim.map((p) =>
+    p
+      .clone()
+      .multiplyScalar(h.depth ? 1 : 0.84)
+      .setZ(-(h.depth || 1.65)),
+  );
   for (let i = 0; i < rim.length; i++) {
     const j = (i + 1) % rim.length;
     strip(rim[i], rim[j], rear[j], rear[i]);
-    tri(rear[i], rear[j], new T.Vector3(0, 0, -1.7));
+    if (!h.depth) tri(rear[i], rear[j], new T.Vector3(0, 0, -1.7));
   }
   batch(0x231b16);
   const clay = [0x98452b, 0x86422d, 0xc27847, 0x633121, 0xac8464, 0x53382b];

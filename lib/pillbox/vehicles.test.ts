@@ -8,6 +8,7 @@ void test('vehicle visuals clear on retry and release shared graphics resources'
     renderer = new VehicleRenderer(scene),
     b = createPillboxBattle();
   b.status = 'playing';
+  Object.assign(b.landingCraft[3], { phase: 'unloading', ramp: 1, z: -140 });
   b.jeepTimer = 0;
   stepPillbox(b, 0.1, false);
   b.grenades = [{ id: 1, x: 0, z: -30, age: 1 }];

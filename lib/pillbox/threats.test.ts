@@ -21,6 +21,7 @@ function advance(b: ReturnType<typeof battle>, seconds: number, fire = false) {
 }
 void test('jeeps withstand 17 hits and the eighteenth denies their passengers', () => {
   const b = battle();
+  Object.assign(b.landingCraft[3], { phase: 'unloading', ramp: 1, z: -140 });
   b.jeepTimer = 0;
   stepPillbox(b, 0.01, false);
   const j = b.jeeps[0];
@@ -50,6 +51,7 @@ void test('transport routes avoid obstacles and unload exactly four close infant
     }
   }
   const b = battle();
+  Object.assign(b.landingCraft[3], { phase: 'unloading', ramp: 1, z: -140 });
   b.jeepTimer = 0;
   for (let t = 0; t < 19; t += 0.01) {
     stepPillbox(b, 0.01, false);

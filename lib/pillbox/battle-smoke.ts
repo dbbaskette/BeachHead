@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { AirArt, makeTargetModel } from '../air/art';
+import { makeTarget } from '../air/targets';
 import { BillboardPool } from '../vfx';
 import { beachHeight } from './terrain';
 import type { PillboxBattle } from './types';
@@ -109,7 +111,12 @@ export class BattleSmoke {
   private smokeCount = 0;
   private flameCount = 0;
 
-  constructor(private scene: THREE.Scene) {
+  private transport?: { art: AirArt; root: THREE.Group };
+
+  constructor(
+    private scene: THREE.Scene,
+    campaign = false,
+  ) {
     this.smoke = new BillboardPool(scene, SMOKE_CAPACITY, {
       blending: 'normal',
       kind: 'smoke',
@@ -127,6 +134,38 @@ export class BattleSmoke {
         lit: -1000,
         burn: Infinity,
       });
+    if (campaign) {
+      // The transport from the previous attack is already listing offshore.
+      const x = -86,
+        z = -310;
+      const art = new AirArt();
+      const { root, hull } = makeTargetModel(
+        art,
+        makeTarget('command', 'wrecked-transport', x, z),
+      );
+      hull.color.multiplyScalar(0.42);
+      root.position.set(x, -5.6, z);
+      root.rotation.set(-0.08, 1.18, -0.27, 'YXZ');
+      root.scale.setScalar(0.63);
+      root.traverse((o) => (o.castShadow = false));
+      scene.add(root);
+      this.transport = { art, root };
+      this.columns.push({
+        x: x + 6,
+        y: 6,
+        z,
+        rise: 58,
+        from: 6,
+        to: 29,
+        puffs: 16,
+        period: 20,
+        shade: 0.055,
+        opacity: 0.8,
+        flames: 4,
+        lit: -1000,
+        burn: Infinity,
+      });
+    }
     for (let i = 0; i < MAX_WRECKS; i++)
       this.wrecks.push({
         x: 0,
@@ -278,6 +317,8 @@ export class BattleSmoke {
   }
 
   dispose() {
+    this.transport?.root.removeFromParent();
+    this.transport?.art.dispose();
     this.smoke.dispose();
     this.flames.dispose();
     this.debris.removeFromParent();

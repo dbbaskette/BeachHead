@@ -5,7 +5,7 @@ import {
   infantryLane,
   RAMP_END_Z,
 } from './landings';
-import { infantryRoute } from './navigation';
+import { BARRIERS, clearSegment, infantryRoute } from './navigation';
 import { FOXHOLES } from './foxholes';
 import { terrainBlocksShot } from './terrain';
 import {
@@ -34,7 +34,6 @@ import {
   grenadeImpactPoint,
   SMOKE_FLIGHT,
   SMOKE_LIFETIME,
-  COVER_ROWS,
   LANES,
   WAVE_COUNTS,
   type Infantry,
@@ -43,7 +42,6 @@ import {
 } from './types';
 
 const BREACH_Z = -12;
-const SPAWN_INTERVAL = 0.2;
 const ADVANCE_SPEED = 3.5;
 const COVER_TIME = 1.35;
 const FIRE_INTERVAL = 1 / 8;
@@ -128,7 +126,7 @@ function spawnSoldier(battle: PillboxBattle, id: number): void {
     role,
     squadId: craft.id,
     attackTimer: 3 + (id % 4),
-    x: LANES[lane] + ((id % 3) - 1) * 1.1,
+    x: craft.x + Math.sin(craft.heading) * 2 + ((id % 3) - 1) * 1.1,
     z: craft.z + 2,
     landingCraftId: craft.id,
     lane,
@@ -151,6 +149,8 @@ function spawnSoldier(battle: PillboxBattle, id: number): void {
 
 export function jeepRoute(side: number) {
   return [
+    { x: side * 18, z: -132 },
+    { x: side * 10, z: -128 },
     { x: side * 10, z: -80 },
     { x: side * 18, z: -78 },
     { x: side * 18, z: -63 },
@@ -194,25 +194,35 @@ function updateJeeps(
   if (battle.jeepSpawned < battle.wave && battle.jeepTimer <= 0) {
     const id = battle.wave * 10 + battle.jeepSpawned;
     const side = id % 2 ? -1 : 1;
-    battle.jeeps.push({
-      id,
-      x: side * 10,
-      z: -132,
-      side,
-      waypoint: 0,
-      health: JEEP_HEALTH,
-      passengers: 4,
-      timer: JEEP_UNLOAD_DELAY,
-      phase: 'driving',
-    });
-    battle.jeepSpawned++;
-    battle.jeepTimer = JEEP_INTERVAL;
-    battle.message = `Jeep inbound on the ${side < 0 ? 'left' : 'right'}! Stop it before it unloads.`;
-    events.push({ type: 'jeep-inbound', x: side * 10, z: -132, side });
+    const carrier = battle.landingCraft.find(
+      (c) => c.lane === (side > 0 ? 3 : 1),
+    );
+    if (carrier && (carrier.jamTimer || carrier.phase !== 'unloading')) {
+      // Already landed vehicles keep moving while this ramp is unavailable.
+      battle.jeepTimer = 0;
+    } else {
+      const x = side * 18,
+        z = -137;
+      battle.jeeps.push({
+        id,
+        x,
+        z,
+        side,
+        waypoint: 0,
+        health: JEEP_HEALTH,
+        passengers: 4,
+        timer: JEEP_UNLOAD_DELAY,
+        phase: 'driving',
+      });
+      battle.jeepSpawned++;
+      battle.jeepTimer = JEEP_INTERVAL;
+      battle.message = `Jeep inbound on the ${side < 0 ? 'left' : 'right'}! Stop it before it unloads.`;
+      events.push({ type: 'jeep-inbound', x, z, side });
+    }
   }
   for (const jeep of battle.jeeps) {
     if (jeep.phase === 'leaving') {
-      const route = [{ x: jeep.side * 10, z: -145 }, ...jeepRoute(jeep.side)];
+      const route = [{ x: jeep.side * 18, z: -145 }, ...jeepRoute(jeep.side)];
       let travel = dt * 10;
       while (travel > 0 && jeep.phase === 'leaving') {
         const point = route[jeep.waypoint];
@@ -294,6 +304,18 @@ function updateGrenades(
   battle.grenades = battle.grenades.filter((g) => g.age < grenadeFlight(g));
 }
 
+function breach(
+  soldier: Infantry,
+  battle: PillboxBattle,
+  events: PillboxEvent[],
+) {
+  soldier.phase = 'breached';
+  events.push({ type: 'breach', x: soldier.x, z: soldier.z });
+  damagePosition(battle, BREACH_DAMAGE, events, 'breach', soldier.x, soldier.z);
+  if (battle.status === 'playing')
+    battle.message = `Breach! Bunker integrity ${battle.health}%.`;
+}
+
 function moveSoldier(
   soldier: Infantry,
   dt: number,
@@ -301,11 +323,24 @@ function moveSoldier(
   battle: PillboxBattle,
 ): void {
   if (soldier.landingCraftId !== undefined && soldier.phase === 'advance') {
-    soldier.z = Math.min(RAMP_END_Z, soldier.z + soldier.speed * dt);
-    if (soldier.z >= RAMP_END_Z) delete soldier.landingCraftId;
+    const boat = battle.landingCraft.find(
+      (c) => c.id === soldier.landingCraftId,
+    );
+    const end = boat ? boat.berth + 8 : RAMP_END_Z;
+    soldier.z = Math.min(end, soldier.z + soldier.speed * dt);
+    soldier.x =
+      LANES[soldier.lane] +
+      soldier.offset +
+      (soldier.z - end) * Math.tan(boat?.heading ?? 0);
+    if (soldier.z >= end) {
+      delete soldier.landingCraftId;
+      events.push({ type: 'splash', x: soldier.x, z: soldier.z });
+    }
     return;
   }
   if (soldier.phase === 'down' || soldier.phase === 'breached') return;
+  if (soldier.z >= BREACH_Z) return breach(soldier, battle, events);
+  if ((soldier.pinnedUntil ?? 0) > battle.time) return;
   if (updateInfantryTactics(battle, soldier, dt, events)) return;
   // Stagger smoke carriers and throw locations so screens also form deeper inland.
   const smokeZone = [
@@ -345,7 +380,12 @@ function moveSoldier(
   soldier.crawling =
     Boolean(soldier.usesFoxhole) &&
     soldier.grenadeState !== 'windup' &&
-    (COVER_ROWS.some((z) => soldier.z >= z - 11 && soldier.z < z + 3) ||
+    (BARRIERS.some(
+      ({ z }, i) =>
+        i % LANES.length === soldier.lane &&
+        soldier.z >= z - 11 &&
+        soldier.z < z + 3,
+    ) ||
       Boolean(
         soldier.usesFoxhole &&
         FOXHOLES.some((h) => Math.hypot(soldier.x - h.x, soldier.z - h.z) < 7),
@@ -386,7 +426,8 @@ function moveSoldier(
       remaining -= used;
       if (soldier.timer <= 1e-9) {
         soldier.phase = 'advance';
-        if (soldier.foxholeId === undefined) soldier.coverIndex += 1;
+        if (soldier.behindWreck) soldier.behindWreck = false;
+        else if (soldier.foxholeId === undefined) soldier.coverIndex += 1;
         else {
           rallySquad(battle, soldier, 0);
           for (const ally of battle.soldiers)
@@ -403,26 +444,53 @@ function moveSoldier(
       continue;
     }
     if (soldier.phase !== 'advance') return;
+    const wreck = battle.jeeps.find(
+      (j) =>
+        j.phase === 'wreck' &&
+        j.id !== soldier.lastWreck &&
+        j.z >= soldier.z &&
+        j.z - soldier.z < 4 &&
+        Math.abs(j.x - soldier.x) < 2.5,
+    );
+    if (wreck && !soldier.detour) {
+      // Try opposite shoulders of the hull. Never cut through a fixed defense.
+      const next = infantryRoute(
+        soldier.lane,
+        soldier.offset,
+        soldier.usesFoxhole,
+      )[soldier.waypoint];
+      const side = soldier.id % 2 ? 1 : -1;
+      for (const sign of [side, -side]) {
+        const x = wreck.x + sign * 2.8;
+        const a = { x, z: soldier.z },
+          b = { x, z: wreck.z + 2.7 };
+        if (
+          next &&
+          next.z > b.z &&
+          clearSegment(soldier, a) &&
+          clearSegment(a, b) &&
+          clearSegment(b, next)
+        ) {
+          soldier.detour = [a, b];
+          break;
+        }
+      }
+      soldier.lastWreck = wreck.id;
+      soldier.phase = 'cover';
+      soldier.timer = 1.6;
+      soldier.behindWreck = true;
+      return;
+    }
 
     const route = infantryRoute(
       soldier.lane,
       soldier.offset,
       soldier.usesFoxhole,
     );
-    const target = route[soldier.waypoint];
+    const target: (typeof route)[number] =
+      soldier.detour?.[0] ?? route[soldier.waypoint];
     if (!target || soldier.z >= BREACH_Z) {
-      soldier.phase = 'breached';
-      events.push({ type: 'breach', x: soldier.x, z: soldier.z });
-      damagePosition(
-        battle,
-        BREACH_DAMAGE,
-        events,
-        'breach',
-        soldier.x,
-        soldier.z,
-      );
-      if (battle.status === 'playing')
-        battle.message = `Breach! Bunker integrity ${battle.health}%.`;
+      breach(soldier, battle, events);
       return;
     }
     const dx = target.x - soldier.x,
@@ -444,6 +512,11 @@ function moveSoldier(
     soldier.x = target.x;
     soldier.z = target.z;
     remaining -= travelTime;
+    if (soldier.detour) {
+      soldier.detour.shift();
+      if (!soldier.detour.length) delete soldier.detour;
+      continue;
+    }
     soldier.waypoint += 1;
     if (target.cover) {
       soldier.phase = 'cover';
@@ -466,13 +539,28 @@ function fireRound(battle: PillboxBattle, events: PillboxEvent[]): void {
     battle.heat + HEAT_PER_SHOT * (1 - battle.barrelLevel * 0.1),
   );
 
-  for (const s of battle.soldiers)
+  for (const s of battle.soldiers) {
+    if (
+      s.phase === 'advance' &&
+      s.landingCraftId === undefined &&
+      !s.emplacement &&
+      s.grenadeState !== 'windup' &&
+      s.smokeState !== 'windup' &&
+      battle.time > (s.pinnedUntil ?? -3) + 2
+    ) {
+      const miss = Math.hypot(s.x - battle.aimX, s.z - battle.aimZ);
+      if (miss > HIT_RADIUS && miss < 4.5) {
+        s.pinnedUntil = battle.time + 0.6;
+        s.crawling = true;
+      }
+    }
     if (
       s.phase === 'cover' &&
       Math.hypot(s.x - battle.aimX, s.z - battle.aimZ) < 4
     ) {
       if (!s.exposed) s.suppression = 0.8;
     }
+  }
   for (const c of battle.landingCraft) {
     if (c.phase === 'gone' || c.phase === 'withdrawing') continue;
     const gunner =
@@ -492,6 +580,7 @@ function fireRound(battle: PillboxBattle, events: PillboxEvent[]): void {
       c.rampHealth--;
       if (!c.rampHealth) {
         c.jamTimer = 7;
+        events.push({ type: 'jam', x: c.x, z: c.z + 6 });
         battle.score += 150;
         battle.message = 'Ramp jammed! Unloading delayed seven seconds.';
       } else battle.message = `Ramp hit — ${c.rampHealth} hits to disable.`;
@@ -642,50 +731,36 @@ export function stepPillbox(
   if (battle.intermission <= 0) {
     updateLandingCraft(battle, dt, events);
     battle.spawnTimer -= dt;
-    const count = WAVE_COUNTS[battle.wave - 1];
-    while (battle.spawned < count && battle.spawnTimer <= 0) {
-      let id =
-        battle.pendingInfantry[0] ??
-        nextInfantryId(battle.wave, battle.spawned);
-      let craft = battle.landingCraft.find(
-        (c) => c.lane === infantryLane(id, battle.wave),
-      );
-      if (craft?.jamTimer) {
-        const available = battle.pendingInfantry.find((candidate) =>
-          battle.landingCraft.some(
-            (c) =>
-              c.lane === infantryLane(candidate, battle.wave) &&
-              c.phase === 'unloading' &&
-              !c.jamTimer &&
-              c.passengers,
-          ),
-        );
-        if (available === undefined) {
-          battle.spawnTimer = 0;
-          break;
+    if (
+      battle.spawnTimer <= 0 &&
+      battle.spawned < WAVE_COUNTS[battle.wave - 1]
+    ) {
+      for (const craft of battle.landingCraft) {
+        if (craft.phase !== 'unloading' || craft.jamTimer || !craft.passengers)
+          continue;
+        craft.unloadIn -= dt;
+        while (craft.unloadIn <= 0 && craft.passengers) {
+          const id = battle.pendingInfantry.find(
+            (n) => infantryLane(n, battle.wave) === craft.lane,
+          );
+          if (id === undefined) break;
+          spawnSoldier(battle, id);
+          craft.unloadIn +=
+            0.85 + (id % 4) * 0.21 + (craft.passengers === 2 ? 0.95 : 0);
         }
-        id = available;
-        craft = battle.landingCraft.find(
-          (c) => c.lane === infantryLane(id, battle.wave),
-        );
       }
-      if (
-        !craft ||
-        craft.phase !== 'unloading' ||
-        !craft.passengers ||
-        craft.jamTimer
-      ) {
-        battle.spawnTimer = 0;
-        break;
-      }
-      spawnSoldier(battle, id);
-      battle.spawnTimer += battle.spawned % 6 === 0 ? 2.4 : SPAWN_INTERVAL;
     }
   }
 
   if (battle.intermission <= 0) updateJeeps(battle, dt, events);
   for (const c of battle.landingCraft)
-    if (c.phase === 'unloading' && c.gunnerHealth > 0 && c.passengers > 0) {
+    if (
+      (c.phase === 'unloading' ||
+        c.phase === 'lowering' ||
+        (c.phase === 'approach' && c.z > -175)) &&
+      c.gunnerHealth > 0 &&
+      c.passengers > 0
+    ) {
       c.attackTimer -= dt;
       if (c.attackTimer <= 0) {
         c.attackTimer = 6;

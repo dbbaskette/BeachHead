@@ -6,6 +6,8 @@ export type BeachObstacle = {
   z: number;
   halfX: number;
   halfZ: number;
+  yaw?: number;
+  width?: number;
   kind: 'steel' | 'cover' | 'wire';
 };
 export type RoutePoint = {
@@ -17,23 +19,49 @@ export type RoutePoint = {
 // Rendering and routing share these footprints; padding includes a soldier's body.
 export const BEACH_OBSTACLES: BeachObstacle[] = [
   ...Array.from({ length: 20 }, (_, i) => ({
-    x: -47 + (i % 10) * 10.4,
-    z: -103 - Math.floor(i / 10) * 20,
+    x: [
+      -49, -39, -31, -22, -4, 5, 17, 26, 32, 46, -46, -34, -27, -19, -5, 3, 16,
+      28, 39, 49,
+    ][i],
+    z: [
+      -104, -100, -107, -105, -110, -101, -101, -109, -102, -104, -119, -121,
+      -122, -120, -123, -121, -121, -122, -120, -125,
+    ][i],
     halfX: 2.2,
     halfZ: 2.2,
     kind: 'steel' as const,
   })),
-  ...[-54, -27, -9, 9, 27, 54].map((x) => ({
+  ...[-54, -27, -9, 9, 27, 54].map((x, i) => ({
     x,
-    z: -70.5,
+    z: -70.5 + [4, -1, 0, 1, -3, 2][i],
     halfX: 4,
     halfZ: 3.5,
     kind: 'wire' as const,
   })),
-  ...COVER_ROWS.flatMap((z) =>
-    LANES.map((x) => ({ x, z, halfX: 4, halfZ: 0.75, kind: 'cover' as const })),
+  ...COVER_ROWS.flatMap((depth, row) =>
+    LANES.map((center, lane) => {
+      const i = row * LANES.length + lane;
+      const z = depth + [-4, 2, -3, 0, 6, 4, -2, 3, -4, 1][i];
+      const x = center + [-1, 1, -1, 0, 2, 2, -1, 0, 1, -2][i];
+      const width = [7, 5, 6.5, 8, 7, 5.5, 8, 6, 7, 5][i];
+      const yaw = [
+        0.32, -0.21, 0.13, -0.09, -0.4, 0.1, 0.19, -0.28, 0.17, -0.35,
+      ][i];
+      const c = Math.cos(yaw),
+        s = Math.abs(Math.sin(yaw));
+      return {
+        x,
+        z,
+        yaw,
+        width,
+        halfX: (c * width) / 2 + s * 0.75,
+        halfZ: (s * width) / 2 + c * 0.75,
+        kind: 'cover' as const,
+      };
+    }),
   ),
 ];
+export const BARRIERS = BEACH_OBSTACLES.filter((o) => o.kind === 'cover');
 const CLEARANCE = 0.7;
 
 export function clearSegment(a: RoutePoint, b: RoutePoint): boolean {
@@ -131,7 +159,12 @@ export function infantryRoute(
         route.push(...path(from, refuge));
         from = refuge;
       }
-      const to = { x: LANES[lane] + offset, z: z - 2.1, cover: true };
+      const wall = BARRIERS[COVER_ROWS.indexOf(z) * LANES.length + lane];
+      const to = {
+        x: wall.x + offset,
+        z: wall.z - Math.max(2.1, wall.halfZ + 0.8),
+        cover: true,
+      };
       route.push(...path(from, to));
       from = to;
     }

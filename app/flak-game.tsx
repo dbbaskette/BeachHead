@@ -72,6 +72,12 @@ const TARGET_NAMES = {
 const snapshot = (s: FlakState) => ({
   status: s.status,
   integrity: Math.ceil(s.integrity),
+  worst:
+    s.damage.bomb >= Math.max(s.damage.fighter, s.damage.infantry)
+      ? 'Bombs did the most damage. Shoot falling bombs even after a bomber gets through.'
+      : s.damage.fighter > s.damage.infantry
+        ? 'Fighters did the most damage. Save rounds for the dive warning.'
+        : 'Troops overran the battery. Hit parachutes before they land.',
   magazine: s.magazine,
   reloading: s.reload > 0,
   downed: s.downed,
@@ -194,6 +200,7 @@ export default function FlakGame({
     if (retry || battle.current.status === 'ready') {
       battle.current = createFlak(
         window.matchMedia(TOUCH_LAYOUT_QUERY).matches ? TOUCH_FUSE : FUSE,
+        Math.random() < 0.5 ? -1 : 1,
       );
       scene.current?.reset();
       audio.current?.reset();
@@ -956,7 +963,7 @@ export default function FlakGame({
                     ? 'Take a breath. The raid will wait.'
                     : hud.status === 'won'
                       ? 'Three raids turned back and the guns are still standing.'
-                      : `The battery was overrun in raid ${hud.raid}. Stop the parachutes before they land, and turn on a diving fighter the moment the warning sounds.`)}
+                      : `The battery was overrun in raid ${hud.raid}. ${hud.worst}`)}
             </p>
             {summary && !error && (
               <div className="flak-summary">
@@ -1087,7 +1094,9 @@ export default function FlakGame({
                 !error && (
                   <button onClick={() => start(true)}>
                     <RotateCcw size={18} />
-                    {hud.status === 'paused' ? 'Restart raid' : 'Defend again'}
+                    {hud.status === 'paused'
+                      ? 'Restart mission'
+                      : 'Defend again'}
                   </button>
                 )}
               <button onClick={onReturn}>

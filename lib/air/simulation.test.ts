@@ -452,3 +452,23 @@ void test('a vertical correction rescues a late mobile drop and a damaging splas
   assert.deepEqual(play(0), { damaged: false, water: true, sunk: false });
   assert.deepEqual(play(30), { damaged: true, water: true, sunk: true });
 });
+
+void test('pilots retain steering and can evade flak through extraction', () => {
+  const b = startAirBattle();
+  b.pass = 2;
+  b.phase = 'exit';
+  for (let i = 0; i < 60; i++) stepAir(b, { ...NEUTRAL, x: 1, y: 1 });
+  assert.ok(b.aircraft.offset > 10);
+  assert.ok(b.aircraft.position.y > CRUISE_ALTITUDE);
+});
+void test('denying cargo delays the southern flak on the last approach', () => {
+  const b = startAirBattle();
+  b.phase = 'turn';
+  b.pass = 1;
+  b.phaseTime = 5.999;
+  b.deniedCargo = 2;
+  stepAir(b);
+  assert.equal(b.pass, 2);
+  const guns = b.targets.filter((t) => t.kind === 'flak' && t.position.z < 0);
+  assert.ok(guns.length && guns.every((t) => t.nextFire >= b.time + 24));
+});

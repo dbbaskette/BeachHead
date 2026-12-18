@@ -60,6 +60,8 @@ export class NavalAudio {
   private decodePromise: Promise<void> | null = null;
   private abortController: AbortController | null = null;
   private variation = 0;
+  private resuming = false;
+  private firstShot: NavalSoundOptions | null = null;
   private paused = false;
   private disposed = false;
   enabled = true;
@@ -93,9 +95,17 @@ export class NavalAudio {
 
     try {
       if (!this.context) this.createAudioGraph();
-      if (this.context?.state === 'suspended') await this.context.resume();
+      if (this.context?.state === 'suspended') {
+        this.resuming = true;
+        await this.context.resume();
+        this.resuming = false;
+        if (this.firstShot) this.play('fire', this.firstShot);
+        this.firstShot = null;
+      }
       this.updateMasterGain();
     } catch {
+      this.resuming = false;
+      this.firstShot = null;
       this.enabled = false;
       return;
     }
@@ -113,13 +123,25 @@ export class NavalAudio {
   setPaused(paused: boolean): void {
     if (this.paused === paused) return;
     this.paused = paused;
-    if (paused) this.stopAllVoices();
+    if (paused) {
+      this.firstShot = null;
+      this.stopAllVoices();
+    }
     this.updateMasterGain();
   }
 
   play(kind: NavalSound, options: NavalSoundOptions = {}): void {
     const context = this.context;
     const master = this.master;
+    if (
+      kind === 'fire' &&
+      this.resuming &&
+      context?.state === 'suspended' &&
+      this.enabled &&
+      !this.paused &&
+      !this.disposed
+    )
+      this.firstShot ??= options;
     if (
       !this.enabled ||
       this.paused ||

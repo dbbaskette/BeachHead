@@ -97,6 +97,7 @@ const read = (s: TankState, includeHouses: boolean) => ({
   repair: s.repair,
   objective: objective(s),
   demolition: Math.ceil(s.demolition),
+  wiring: s.wiring,
   hold: Math.floor(s.hold),
   score: s.score,
   phase: s.phase,
@@ -601,7 +602,9 @@ export default function TankGame({
         }
       }
       const before = s.status;
-      const wasLate = s.demolition;
+      const wasLate = s.demolition,
+        wiring = s.wiring,
+        delayed = s.delayed;
       stepTank(s, dt, input);
       for (const e of s.events) {
         audio.current?.play(e, s);
@@ -612,7 +615,13 @@ export default function TankGame({
         Math.max(Math.abs(input.drive), Math.abs(input.steer) * 0.6),
       );
       if (s.phase === 'advance') {
-        if (wasLate === DEMOLITION_TIME && s.demolition < DEMOLITION_TIME)
+        if (!delayed && s.delayed)
+          announce(
+            'Engineers scattered · +20 seconds',
+            'Finish the demolition post',
+            true,
+          );
+        else if (!wiring && s.wiring)
           once(
             'fuse',
             'The engineers are wiring the bridge',
@@ -915,7 +924,7 @@ export default function TankGame({
               <i />
             </span>
             <span>{hud.objective}</span>
-            {hud.phase === 'advance' && hud.demolition < DEMOLITION_TIME && (
+            {hud.phase === 'advance' && hud.wiring && (
               <b>{clock(hud.demolition)} to demolition</b>
             )}
             {hud.phase === 'hold' && (

@@ -1,3 +1,4 @@
+import { landingDeckHeight } from './landings';
 import { beachHeight } from './terrain';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -188,7 +189,9 @@ export class VehicleRenderer {
       }
       v.root.position.set(
         jeep.x,
-        beachHeight(jeep.x, jeep.z) +
+        (jeep.z < -132
+          ? landingDeckHeight(jeep.z, jeep.x)
+          : beachHeight(jeep.x, jeep.z)) +
           (jeep.phase === 'wreck'
             ? -0.2
             : Math.sin(battle.time * 18 + jeep.id) * 0.025),

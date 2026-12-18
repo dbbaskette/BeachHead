@@ -143,6 +143,8 @@ export type TankState = {
   events: TankEvent[];
   phase: 'advance' | 'secure' | 'hold';
   demolition: number;
+  wiring: boolean;
+  delayed: boolean;
   hold: number;
   supplied: boolean;
   reason: string;
@@ -200,6 +202,8 @@ export function createTank(): TankState {
     events: [],
     phase: 'advance',
     demolition: DEMOLITION_TIME,
+    wiring: false,
+    delayed: false,
     hold: 0,
     supplied: false,
     reason: '',
@@ -258,9 +262,24 @@ export function segmentBox(
   return lo;
 }
 function coverHit(a: Point, b: Point, c: Cover) {
-  return c.health > 0
-    ? segmentBox(a, b, c, { x: c.w / 2, y: c.h / 2, z: c.d / 2 })
-    : null;
+  if (c.health <= 0) return null;
+  const bounds = { x: c.w / 2, y: c.h / 2, z: c.d / 2 };
+  const entry = segmentBox(a, b, c, bounds);
+  if (entry === null || !c.breaches?.some((h) => h.through)) return entry;
+  // Check the full portion inside the house, including short shell steps
+  // that begin inside an opening. Keep tank-body collision solid.
+  const exit = 1 - (segmentBox(b, a, c, bounds) ?? 0);
+  for (const h of c.breaches) {
+    if (!h.through) continue;
+    const along = h.normal.x ? 'z' : 'x';
+    const inside = (t: number) => {
+      const across = a[along] + (b[along] - a[along]) * t - h.at[along];
+      const height = a.y + (b.y - a.y) * t - h.at.y;
+      return Math.hypot(across, height / 0.88) < h.radius * 0.8;
+    };
+    if (inside(entry) && inside(exit)) return null;
+  }
+  return entry;
 }
 function event(
   s: TankState,
@@ -317,6 +336,7 @@ function breakCover(s: TankState, c: Cover, damage: number, at: Point) {
       ...holes.filter((h) => h !== previous),
       {
         at: previous?.at ?? { ...at },
+        through: !!previous,
         normal,
         radius: previous
           ? Math.min(3.6, Math.hypot(previous.radius, radius) + 0.2)
@@ -453,6 +473,10 @@ function enemyHit(s: TankState, e: Enemy, r: Shell, at: Point) {
     damage *= front > 0.65 ? 0.65 : 1.3;
   } else if (e.kind === 'gun' && r.mg) damage *= 0.4;
   e.health -= damage;
+  if (e.kind === 'demolition' && !r.mg && e.health > 0 && !s.delayed) {
+    s.delayed = true;
+    s.demolition += 20;
+  }
   if (r.mg) s.stats.mgHits++;
   else s.stats.hits++;
   // Being shot at wakes a crew that had not yet spotted the tank.
@@ -714,7 +738,14 @@ function step(s: TankState, dt: number, input: TankInput) {
     s.score += Math.round(s.demolition) * 2;
     event(s, 'secure', demo, 1);
   }
-  if (s.z < -100 && demo.health > 0) {
+  // The first gun crew can call ahead. Once warned the engineers keep working.
+  if (
+    s.z < -100 ||
+    demo.alerted ||
+    s.enemies.some((e) => e.kind === 'gun' && e.alerted && !e.reserve)
+  )
+    s.wiring = true;
+  if (s.wiring && demo.health > 0) {
     s.demolition = Math.max(0, s.demolition - dt);
     if (!s.demolition) {
       s.status = 'lost';

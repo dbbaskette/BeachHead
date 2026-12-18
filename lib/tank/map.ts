@@ -1,5 +1,10 @@
 export type Point = { x: number; y: number; z: number };
-export type Breach = { at: Point; normal: Point; radius: number };
+export type Breach = {
+  at: Point;
+  normal: Point;
+  radius: number;
+  through?: boolean;
+};
 export type Cover = Point & {
   /** Damage to the facade survives the short-lived hit effects. */
   breaches?: Breach[];
@@ -132,6 +137,17 @@ export function village(): Cover[] {
   for (const z of [-79, -128, -181, -234])
     add('hedge', 47, z, 22, 4.6, 3, 99999);
   for (const z of [-66, -176]) add('hedge', -63, z, 14, 4.6, 3, 99999);
+  // The west side of the high street has already taken shellfire.
+  for (const c of rows) {
+    if (c.kind !== 'house' || c.x > 0 || c.z > -80 || c.x < -40) continue;
+    c.breaches = [
+      {
+        at: { x: c.x + c.w / 2, y: 2.6 + (c.id % 3), z: c.z + c.d * 0.21 },
+        normal: { x: 1, y: 0, z: 0 },
+        radius: 1.7 + (c.id % 4) * 0.35,
+      },
+    ];
+  }
   // The church by the bridge is the landmark visible down the whole high street.
   add('church', 46, -291, 14, 22, 11, 99999);
   // Burnt-out vehicles on the verges: hard cover for either side.

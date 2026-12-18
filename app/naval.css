@@ -57,14 +57,15 @@
   opacity: 1;
 }
 .naval-incoming.show::after {
-  animation: naval-incoming var(--flight, 4s) linear forwards;
+  transform: scaleX(var(--remaining, 0));
 }
-@keyframes naval-incoming {
-  from {
-    transform: scaleX(1);
-  }
-  to {
-    transform: scaleX(0);
+.naval-compact-bearing {
+  display: none;
+}
+@media (max-width: 1050px) {
+  .naval-compact-bearing {
+    display: inline;
+    font-size: 12px;
   }
 }
 .aim-reticle > em {

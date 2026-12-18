@@ -234,8 +234,14 @@ export function stepAir(
     f.heading = b.pass === 1 ? Math.PI : Math.PI * 2;
     f.velocity = { x: 0, y: 0, z: b.pass === 1 ? SPEED : -SPEED };
     f.pitch = f.bank = 0;
-    if (b.pass === 2)
+    if (b.pass === 2) {
       b.targets.find((t) => t.kind === 'command')!.active = true;
+      // Cut supply traffic on the earlier runs to delay the southern batteries.
+      if (b.deniedCargo)
+        for (const t of b.targets)
+          if (t.kind === 'flak' && t.position.z < 0)
+            t.nextFire = Math.max(t.nextFire, b.time + 18 + 3 * b.deniedCargo);
+    }
     // Ground crews are not modeled: each pass starts with full racks so every run has bombs to spend.
     if (b.bombs < BOMBS_PER_PASS) {
       b.bombs = BOMBS_PER_PASS;

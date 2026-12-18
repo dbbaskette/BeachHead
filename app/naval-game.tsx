@@ -75,7 +75,7 @@ export default function NavalGame({
   const keys = useRef(new Set<string>()),
     reduced = useRef(false),
     optic = useRef(false),
-    targetIndex = useRef(0);
+    targetIndex = useRef(1);
   const [scoped, setScoped] = useState(false);
   const [hud, setHud] = useState<Battle>(createBattle);
   const [loaded, setLoaded] = useState(false),
@@ -83,7 +83,7 @@ export default function NavalGame({
   const { muted, reducedMotion: steady } = useSettings(),
     sound = !muted;
   const singleStage = !campaign;
-  const [selected, setSelected] = useState(0);
+  const [selected, setSelected] = useState(1);
   const [resultsReady, setResultsReady] = useState(false);
   const resultsReadyRef = useRef(false);
   const prepareScene = useRef<(() => NavalScene) | null>(null);
@@ -93,7 +93,7 @@ export default function NavalGame({
   const reticleElement = useRef<HTMLDivElement>(null);
   const damageFlash = useRef<HTMLDivElement>(null);
   const incoming = useRef<HTMLOutputElement>(null);
-  const incomingTimer = useRef(0);
+  const spotter = useRef({ until: 0, text: '' });
   const mousePoint = useRef<{ x: number; y: number } | null>(null);
   const mouseFiring = useRef(false);
   const touch = useTouchLayout();
@@ -168,11 +168,12 @@ export default function NavalGame({
     resultsReadyRef.current = false;
     setResultsReady(false);
     battle.current = createBattle();
+    spotter.current.until = 0;
     battle.current.status = 'playing';
     optic.current = false;
     setScoped(false);
-    targetIndex.current = 0;
-    setSelected(0);
+    targetIndex.current = 1;
+    setSelected(1);
     scene.current?.reset();
     mousePoint.current = null;
     mouseFiring.current = false;
@@ -188,6 +189,7 @@ export default function NavalGame({
     resultsReadyRef.current = false;
     setResultsReady(false);
     battle.current = createBattle();
+    spotter.current.until = 0;
     if (document.pointerLockElement === host.current)
       document.exitPointerLock();
     keys.current.clear();
@@ -196,8 +198,8 @@ export default function NavalGame({
     clearTouch();
     optic.current = false;
     setScoped(false);
-    targetIndex.current = 0;
-    setSelected(0);
+    targetIndex.current = 1;
+    setSelected(1);
     scene.current?.reset();
     audio.current?.setPaused(true);
     publish();
@@ -435,22 +437,46 @@ export default function NavalGame({
                   pulse(reticleElement.current, 'struck');
                 if (event.type === 'sunk')
                   pulse(reticleElement.current, 'sunk');
-                if (event.type === 'enemy-fired' && incoming.current) {
-                  const ship = b.ships.find((s) => s.id === event.shipId),
-                    shell = b.shells.find((s) => s.id === event.shellId);
-                  incoming.current.textContent = `Incoming fire · ${ship?.name ?? 'enemy'}`;
-                  pulse(incoming.current, 'show');
-                  incoming.current.style.setProperty(
-                    '--flight',
-                    `${shell?.duration ?? 4}s`,
-                  );
-                  window.clearTimeout(incomingTimer.current);
-                  incomingTimer.current = window.setTimeout(
-                    () => incoming.current?.classList.remove('show'),
-                    (shell?.duration ?? 4) * 1000 + 300,
-                  );
-                }
+                if (event.type === 'message')
+                  spotter.current = { text: event.message, until: b.time + 2 };
+                if (
+                  event.type === 'sunk' &&
+                  b.ships[targetIndex.current]?.id === event.shipId
+                )
+                  cycle();
               }
+            }
+            // Use the same clock as the shells. Pauses and dropped frames freeze both.
+            if (incoming.current) {
+              const shell = b.shells.find((s) => s.enemy);
+              const threat = b.ships.find(
+                (s) => s.health > 0 && s.nextFire <= 4,
+              );
+              const sprint = b.ships.find(
+                (s) => s.health > 0 && (s.evasiveUntil ?? 0) > b.time,
+              );
+              const text = shell
+                ? `Incoming · ${b.ships.find((s) => s.id === shell.targetShipId)?.name}`
+                : threat
+                  ? `${threat.name} ranging · Hit to interrupt`
+                  : spotter.current.until > b.time
+                    ? spotter.current.text
+                    : sprint
+                      ? 'Corsair accelerating · Lead right'
+                      : '';
+              if (incoming.current.textContent !== text)
+                incoming.current.textContent = text;
+              incoming.current.classList.toggle('show', !!text);
+              incoming.current.style.setProperty(
+                '--remaining',
+                String(
+                  shell
+                    ? 1 - shell.age / shell.duration
+                    : threat
+                      ? threat.nextFire / 4
+                      : 0,
+                ),
+              );
             }
             if (b.status !== before) publish();
           } else accumulator = 0;
@@ -786,11 +812,11 @@ export default function NavalGame({
                 {paused
                   ? touch
                     ? 'Drag the aim pad gently for fine adjustments. Hold Fire guns to shoot as each salvo reloads. Use the optic for a closer view.'
-                    : 'Your guns are ready when you are.'
+                    : 'Lead Corsair when she accelerates. A hit while a ship is ranging you cancels its salvo.'
                   : hud.status === 'won'
                     ? singleStage
                       ? 'Enemy ships neutralized. Naval mission complete. Choose another battle from the main menu.'
-                      : 'The Allied fleet has opened the approach to shore. Now switch sides: take a German fighter-bomber into the air and attack the approaching landing craft.'
+                      : 'The fleet has opened the approach to shore. Take the flak gun and defend the battery against three air raids.'
                     : 'The blockade held. Adjust your range, lead your targets, and try again.'}
               </p>
               {!paused && (
@@ -952,6 +978,9 @@ export default function NavalGame({
           <div className="range-heading">
             <span className="instrument-label">Gun range</span>
             <b>
+              <span className="naval-compact-bearing">
+                {((hud.heading + 360) % 360).toFixed(1)}° ·{' '}
+              </span>
               {number(hud.range)} <small>m</small>
             </b>
           </div>

@@ -15,7 +15,7 @@ const MAX_CORPSES = 18;
 const MAX_VISIBLE = 66;
 // With the sun low, a soldier's shadow is several times his height: it is what
 // makes a distant figure readable against the sand.
-const DISTANT_SHADOW_Z = -118;
+const DISTANT_SHADOW_Z = -134;
 
 export type Pose = 'run' | 'cover' | 'crawl' | 'peek' | 'dugout' | 'down';
 
@@ -105,6 +105,7 @@ type RenderedSoldier = {
   settled: boolean;
   shadowActive: boolean;
   helmet: THREE.Mesh;
+  limbs: { bone: THREE.Object3D; joint: string; side: number }[];
   throwingArm: THREE.Object3D | undefined;
   webbing: THREE.Mesh;
 };
@@ -339,7 +340,7 @@ export class InfantryRenderer {
     this.template = gltf.scene;
   }
 
-  private create(soldier: Infantry): RenderedSoldier | null {
+  private create(soldier: Infantry, berth?: number): RenderedSoldier | null {
     if (!this.template || !this.clips || this.disposed) return null;
 
     const root = new THREE.Group();
@@ -351,6 +352,7 @@ export class InfantryRenderer {
     model.rotation.y = Math.PI;
     const skinnedMeshes: THREE.SkinnedMesh[] = [];
     const castShadow = soldier.z > DISTANT_SHADOW_Z;
+    const limbs: RenderedSoldier['limbs'] = [];
     let throwingArm: THREE.Object3D | undefined;
     let chest: THREE.Object3D | undefined;
     let head: THREE.Object3D | undefined;
@@ -358,6 +360,13 @@ export class InfantryRenderer {
       object.userData.infantryId = soldier.id;
       if (object.name.endsWith('Head')) head = object;
       if (object.name.endsWith('Spine1')) chest = object;
+      const joint = object.name.match(/(Left|Right)(UpLeg|Leg|Arm|ForeArm)$/);
+      if (joint)
+        limbs.push({
+          bone: object,
+          joint: joint[2],
+          side: joint[1] === 'Left' ? -1 : 1,
+        });
       if (object.name.endsWith('RightArm')) throwingArm = object;
       if (object instanceof THREE.Mesh) {
         object.castShadow = castShadow;
@@ -399,7 +408,7 @@ export class InfantryRenderer {
     }
     const groundY =
       (soldier.landingCraftId !== undefined
-        ? landingDeckHeight(soldier.z, soldier.x)
+        ? landingDeckHeight(soldier.z, soldier.x, berth)
         : beachHeight(soldier.x, soldier.z)) + 0.02;
     root.position.set(soldier.x, groundY, soldier.z);
     this.scene.add(root);
@@ -434,6 +443,7 @@ export class InfantryRenderer {
       settled: false,
       shadowActive: castShadow,
       helmet,
+      limbs,
       throwingArm,
       webbing,
     };
@@ -468,10 +478,10 @@ export class InfantryRenderer {
     }
 
     if (pose === 'crawl') {
-      instance.activeClip = 'walk';
-      run.fadeOut(0.25);
-      idle.fadeOut(0.25);
-      walk.reset().setEffectiveWeight(1).fadeIn(0.25).play();
+      instance.activeClip = 'idle';
+      run.fadeOut(0.18);
+      walk.fadeOut(0.18);
+      idle.reset().setEffectiveWeight(1).fadeIn(0.18).play();
       return;
     }
 
@@ -513,7 +523,13 @@ export class InfantryRenderer {
 
     const frameDt = Number.isFinite(dt) ? THREE.MathUtils.clamp(dt, 0, 0.1) : 0;
     for (const soldier of visible) {
-      const instance = this.instances.get(soldier.id) ?? this.create(soldier);
+      const berth =
+        soldier.landingCraftId === undefined
+          ? undefined
+          : battle.landingCraft.find((c) => c.id === soldier.landingCraftId)
+              ?.berth;
+      const instance =
+        this.instances.get(soldier.id) ?? this.create(soldier, berth);
       if (!instance) continue;
 
       const pose: Pose =
@@ -578,6 +594,7 @@ export class InfantryRenderer {
               ? landingDeckHeight(
                   instance.root.position.z,
                   instance.root.position.x,
+                  berth,
                 )
               : beachHeight(
                   instance.root.position.x,
@@ -670,6 +687,25 @@ export class InfantryRenderer {
       );
       if (frameDt > 0) {
         instance.mixer.update(frameDt);
+        // Alternate the pulling elbow with the opposite bent knee over the idle rig.
+        if (pose === 'crawl' || pose === 'cover' || pose === 'dugout') {
+          const prone = pose === 'crawl';
+          const reach =
+            prone && (soldier.pinnedUntil ?? 0) <= battle.time
+              ? Math.sin(battle.time * 8 + soldier.id)
+              : 0;
+          for (const { bone, joint, side } of instance.limbs) {
+            const pull = (1 + reach * side) / 2;
+            if (joint === 'UpLeg') {
+              bone.rotateX(prone ? 0.14 + 0.32 * pull : 0.73);
+              if (prone) bone.rotateZ(side * (0.22 + 0.44 * pull));
+            } else if (joint === 'Leg')
+              bone.rotateX(prone ? -0.65 * pull : -1.15);
+            else if (prone && joint === 'Arm')
+              bone.rotateZ(side * (1.4 - 0.6 * pull));
+            else if (prone) bone.rotateY(side * (0.35 + 0.8 * pull));
+          }
+        }
         for (const clipName of ['idle', 'run', 'walk'] as const) {
           if (clipName === instance.activeClip) continue;
           const action = instance.actions[clipName];

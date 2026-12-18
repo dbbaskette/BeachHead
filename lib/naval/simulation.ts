@@ -16,6 +16,7 @@ export interface EnemyShip {
   damageSites: ShellPoint[];
   length: number;
   width: number;
+  evasiveUntil?: number;
   /** Seconds until this ship launches its next shell. */
   nextFire: number;
   speed: number;
@@ -355,6 +356,11 @@ function resolvePlayerImpact(
   shell: Shell,
   events: BattleEvent[],
 ): void {
+  // The first splash sends the destroyer across the sight. A short sprint
+  // keeps it within traverse limits even if the player never fires again.
+  const escort = state.ships.find((s) => s.id === 'corsair');
+  if (escort && !escort.evasiveUntil && escort.health > 0)
+    escort.evasiveUntil = state.time + 8;
   const hitShip = state.ships.find(
     (ship) =>
       ship.health > 0 && containsImpact(ship, shell.targetX, shell.targetZ),
@@ -376,6 +382,8 @@ function resolvePlayerImpact(
   }
 
   const wasAlive = hitShip.health > 0;
+  const interrupted = hitShip.nextFire <= 4;
+  if (interrupted) hitShip.nextFire += ENEMY_FIRE_INTERVAL[hitShip.id] ?? 22;
   hitShip.health = Math.max(0, hitShip.health - PLAYER_SHELL_DAMAGE);
   state.hits += 1;
   state.score += 100;
@@ -393,7 +401,9 @@ function resolvePlayerImpact(
     state.message = `${hitShip.name} sunk.`;
     events.push({ type: 'sunk', shipId: hitShip.id, localPoint });
   } else {
-    state.message = `Hit on ${hitShip.name}.`;
+    state.message = interrupted
+      ? `${hitShip.name} salvo interrupted!`
+      : `Hit on ${hitShip.name}.`;
   }
   events.push({ type: 'message', message: state.message });
 
@@ -422,8 +432,14 @@ function resolveEnemyImpact(state: Battle, events: BattleEvent[]): void {
 function moveShips(state: Battle, dtSeconds: number): void {
   for (const ship of state.ships) {
     if (ship.health <= 0) continue;
-    ship.x += Math.sin(ship.heading) * ship.speed * dtSeconds;
-    ship.z += -Math.cos(ship.heading) * ship.speed * dtSeconds;
+    const sprint = clamp(
+      (ship.evasiveUntil ?? 0) - state.time + dtSeconds,
+      0,
+      dtSeconds,
+    );
+    const travel = ship.speed * (dtSeconds - sprint) + 33 * sprint;
+    ship.x += Math.sin(ship.heading) * travel;
+    ship.z += -Math.cos(ship.heading) * travel;
   }
 }
 

@@ -70,8 +70,7 @@ export function steerRelative(
   dy: number,
   precision = false,
 ) {
-  if (b.status !== 'playing' || !['approach', 'attack'].includes(b.phase))
-    return;
+  if (b.status !== 'playing' || b.phase === 'turn') return;
   const gain = precision ? 0.3 : 1;
   b.aircraft.desiredOffset = clamp(
     b.aircraft.desiredOffset + clamp(dx, -150, 150) * 0.8 * gain,
@@ -86,11 +85,7 @@ export function steerRelative(
 }
 /** A tap sets a lane once. The plane never follows a moving target. */
 export function steerToLane(b: AirBattle, worldX: number) {
-  if (
-    b.status !== 'playing' ||
-    (b.phase !== 'attack' && b.phase !== 'approach') ||
-    !Number.isFinite(worldX)
-  )
+  if (b.status !== 'playing' || b.phase === 'turn' || !Number.isFinite(worldX))
     return;
   b.aircraft.desiredOffset = clamp(
     (worldX - CENTERS[b.pass]) * (b.pass === 1 ? -1 : 1),
@@ -144,25 +139,24 @@ export function fly(b: AirBattle, input: AirInput, dt: number) {
   // available on the way down for a late correction.
   const climb = 7,
     dive = 11;
-  if (b.phase !== 'exit') {
-    f.desiredOffset = clamp(
-      steady && input.x
-        ? f.offset + clamp(input.x, -1, 1) * 10
-        : f.desiredOffset + clamp(input.x, -1, 1) * 65 * dt,
-      -CORRIDOR,
-      CORRIDOR,
-    );
-    f.desiredAltitude = clamp(
-      smooth && input.y
-        ? f.position.y +
-            (clamp(input.y, -1, 1) * (input.y > 0 ? climb : dive)) / 4
-        : steady
-          ? f.desiredAltitude
-          : f.desiredAltitude + clamp(input.y, -1, 1) * 24 * dt,
-      MIN_ALTITUDE,
-      MAX_ALTITUDE,
-    );
-  }
+
+  f.desiredOffset = clamp(
+    steady && input.x
+      ? f.offset + clamp(input.x, -1, 1) * 10
+      : f.desiredOffset + clamp(input.x, -1, 1) * 65 * dt,
+    -CORRIDOR,
+    CORRIDOR,
+  );
+  f.desiredAltitude = clamp(
+    smooth && input.y
+      ? f.position.y +
+          (clamp(input.y, -1, 1) * (input.y > 0 ? climb : dive)) / 4
+      : steady
+        ? f.desiredAltitude
+        : f.desiredAltitude + clamp(input.y, -1, 1) * 24 * dt,
+    MIN_ALTITUDE,
+    MAX_ALTITUDE,
+  );
   // A steady thumb pad requests a speed directly. Ease out on release without
   // banking back toward the point where the player lifted their thumb.
   const desired = clamp(
