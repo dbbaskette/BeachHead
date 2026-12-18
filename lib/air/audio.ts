@@ -125,7 +125,9 @@ export class AirAudio {
         synth('whistle', 3.6, (t, n, u) => {
           const phase = tau * (1500 * t - (950 * t * t) / 7.2);
           return (
-            (Math.sin(phase) * 0.16 + Math.sin(phase * 2.01) * 0.04 + n * 0.02) *
+            (Math.sin(phase) * 0.16 +
+              Math.sin(phase * 2.01) * 0.04 +
+              n * 0.02) *
             Math.min(1, u * 4) *
             (0.25 + 0.75 * u) *
             Math.min(1, (1 - u) * 30)
@@ -151,8 +153,8 @@ export class AirAudio {
           const pulse = u < 0.5 ? u * 2 : (u - 0.5) * 2;
           return (
             Math.sign(Math.sin(tau * 620 * t)) *
-            0.07 *
-            Math.sin(Math.PI * pulse) +
+              0.07 *
+              Math.sin(Math.PI * pulse) +
             Math.sin(tau * 620 * t) * 0.12 * Math.sin(Math.PI * pulse)
           );
         });
@@ -272,26 +274,29 @@ export class AirAudio {
     this.play('lock', 0, 0.8);
   }
   event(e: AirEvent, b: AirBattle) {
-    const pan = (x: number) => (x - b.aircraft.position.x) / 400;
+    const { heading, position } = b.aircraft;
+    const pan = ({ x, z }: { x: number; z: number }) =>
+      ((x - position.x) * Math.cos(heading) +
+        (z - position.z) * Math.sin(heading)) /
+      400;
     if (e.type === 'guns' && b.time - this.gunAt > 0.1) {
       this.gunAt = b.time;
       this.play('gun', -0.3, 0.4);
       this.play('gun', 0.3, 0.4);
     } else if (e.type === 'impact' && e.bomb) {
-      this.play(e.water ? 'water' : 'blast', pan(e.position.x), 0.8);
-      this.play('boom', pan(e.position.x), e.water ? 0.45 : 0.9);
+      this.play(e.water ? 'water' : 'blast', pan(e.position), 0.8);
+      this.play('boom', pan(e.position), e.water ? 0.45 : 0.9);
     } else if (e.type === 'hit' && b.time - this.hitAt > 0.07) {
       this.hitAt = b.time;
-      this.play('tick', pan(e.position.x), 0.55, 0.9 + (b.hits % 5) * 0.05);
+      this.play('tick', pan(e.position), 0.55, 0.9 + (b.hits % 5) * 0.05);
     } else if (e.type === 'destroyed') {
-      this.play('blast', pan(e.position.x), 0.7, 0.82);
-      this.play('boom', pan(e.position.x), e.kind === 'command' ? 1.1 : 0.75);
-    } else if (e.type === 'flak')
-      this.play('warn', pan(e.position.x) * 0.6, 0.5);
+      this.play('blast', pan(e.position), 0.7, 0.82);
+      this.play('boom', pan(e.position), e.kind === 'command' ? 1.1 : 0.75);
+    } else if (e.type === 'flak') this.play('warn', pan(e.position) * 0.6, 0.5);
     else if (e.type === 'flak-burst')
       this.play(
         'blast',
-        pan(e.position.x),
+        pan(e.position),
         e.near ? 0.5 : 0.2,
         e.near ? 1.25 : 1.4,
       );

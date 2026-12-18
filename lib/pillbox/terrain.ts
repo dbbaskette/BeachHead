@@ -3,6 +3,8 @@ import * as THREE from 'three';
 import { FOXHOLES, foxholeDepth } from './foxholes';
 
 export const CRATERS: Array<[number, number, number]> = [
+  [-8, -21, 4.1],
+  [6, -36, 3.75],
   [-55, -32, 4.8],
   [-27, -40, 3.4],
   [10, -31, 3.1],
@@ -33,6 +35,11 @@ export function beachHeight(x: number, z: number): number {
       height +=
         -0.42 * Math.exp(-distance * distance * 3.5) +
         0.17 * Math.exp(-Math.pow((distance - 0.92) / 0.19, 2));
+  }
+  // A shallow, collapsed communication trench below the left gun port.
+  if (x < 0 && x > -25 && z > -38 && z < -16) {
+    const d = (z + 26 + x * 0.3 + Math.sin(x * 0.64) * 0.5) / 1.4;
+    height -= 0.82 * Math.exp(-d * d - ((x + 13) / 8) ** 4);
   }
   return height + terrainRelief(x, z) + foxholeDepth(x, z);
 }
@@ -67,12 +74,14 @@ export function terrainRelief(x: number, z: number) {
   return h * Math.max(0, Math.min(1, (-z - 12) / 14));
 }
 
+export const GUN_Y = 4.275,
+  GUN_Z = 3;
 export function terrainBlocksShot(x: number, z: number, height = 1.7) {
   const target = beachHeight(x, z) + height;
   for (let t = 0.08; t < 0.96; t += 0.04) {
     const px = x * t,
-      pz = 3.7 + (z - 3.7) * t;
-    if (beachHeight(px, pz) > 3.6 + (target - 3.6) * t + 0.12) return true;
+      pz = GUN_Z + (z - GUN_Z) * t;
+    if (beachHeight(px, pz) > GUN_Y + (target - GUN_Y) * t + 0.12) return true;
   }
   return false;
 }
@@ -83,13 +92,39 @@ export function createBeachGeometry() {
   const p = geometry.getAttribute('position');
   for (let i = 0; i < p.count; i++)
     p.setY(i, beachHeight(p.getX(i), p.getZ(i)));
+  // Bake the churned sand and blast scars into a single attribute.
+  const colors = new Float32Array(p.count * 3);
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i),
+      z = p.getZ(i);
+    let soot = 0;
+    for (const [cx, cz, r] of CRATERS) {
+      const d2 = ((x - cx) ** 2 + ((z - cz) * 1.22) ** 2) / (r * r);
+      if (d2 < 3) soot = Math.max(soot, Math.exp(-d2 * 1.7));
+    }
+    const trench = Math.exp(
+      -((z + 26 + x * 0.3 + Math.sin(x * 0.64) * 0.5) ** 2) / 3 -
+        ((x + 13) / 8) ** 4,
+    );
+    const exposed = Math.max(soot, trench);
+    colors.set(
+      [1 - 0.54 * exposed, 1 - 0.66 * exposed, 1 - 0.71 * exposed],
+      3 * i,
+    );
+  }
+  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   geometry.computeVertexNormals();
   return geometry;
 }
 
 /** Layer large-scale colour variation over the existing scanned PBR sand textures. */
-export function naturalSand(material: THREE.MeshStandardMaterial) {
+export function naturalSand(
+  material: THREE.MeshStandardMaterial,
+  tracks = new THREE.Vector2(-132, -132),
+) {
+  material.vertexColors = true;
   material.onBeforeCompile = (shader) => {
+    shader.uniforms.tracks = { value: tracks };
     shader.uniforms.foxholes = {
       value: FOXHOLES.map((h) => new THREE.Vector3(h.x, h.z, h.radius)),
     };
@@ -102,6 +137,7 @@ export function naturalSand(material: THREE.MeshStandardMaterial) {
     shader.fragmentShader =
       `varying vec3 vBeachPosition;
       uniform vec3 foxholes[5];
+      uniform vec2 tracks;
       float beachHash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
       float beachNoise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(beachHash(i),beachHash(i+vec2(1,0)),f.x),mix(beachHash(i+vec2(0,1)),beachHash(i+1.),f.x),f.y);}
     ` + shader.fragmentShader;
@@ -121,6 +157,16 @@ export function naturalSand(material: THREE.MeshStandardMaterial) {
         float spoil=(1.-smoothstep(1.15,1.75,holeDistance))*spoilGrain;
         diffuseColor.rgb*=mix(vec3(1.),vec3(.62,.52,.4),spoil);
         diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(.38,.31,.23),dugout);
+      }
+      // Parallel ruts follow the same dogleg as the reinforcement vehicles.
+      float routeZ=vBeachPosition.z;
+      float front=vBeachPosition.x<0.?tracks.x:tracks.y;
+      if(routeZ<front && routeZ>-132.){
+        float lane=10.+8.*(1.-smoothstep(-132.,-128.,routeZ))
+          +8.*(smoothstep(-80.,-78.,routeZ)-smoothstep(-63.,-59.,routeZ));
+        float rut=abs(abs(abs(vBeachPosition.x)-lane)-1.04);
+        float tread=.78+.22*sin(routeZ*17.);
+        diffuseColor.rgb*=1.-.5*(1.-smoothstep(.13,.33,rut))*spoilGrain*tread;
       }
       float ripplePhase=vBeachPosition.x*5.8+vBeachPosition.z*2.1+beachNoise(vBeachPosition.xz*.22)*6.;
       float rippleFade=1.-smoothstep(25.,100.,distance(cameraPosition,vBeachPosition));
@@ -216,7 +262,8 @@ export class CoastalWater {
           float elev=clamp(refl.y,0.,1.);
           vec3 reflectedSky=mix(skyHorizon,skyZenith,pow(elev,.55))
             +sunTint*pow(max(dot(normalize(refl),sunDirection),0.),8.)*sunGlow;
-          water=mix(water,reflectedSky,fresnel);
+          water=mix(water,reflectedSky,fresnel*.78);
+          water *= .87+.16*n+.10*sin(phase);
           vec3 halfVector=normalize(eye+sunDirection);
           float glint=pow(max(dot(normal,halfVector),0.),240.)*3.;
           water+=sunTint*glint;

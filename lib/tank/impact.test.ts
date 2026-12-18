@@ -52,7 +52,7 @@ void test('swept cover impact emits exact surface coordinates, material and one 
     for (let hit = 0; hit < 3; hit++) {
       s.shells.push({
         id: 900 + hit,
-        x: 0,
+        x: kind === 'house' && hit === 2 ? 2.95 : 0,
         y: 3,
         z: 0,
         vx: 0,
@@ -78,7 +78,10 @@ void test('swept cover impact emits exact surface coordinates, material and one 
         const hole = c.breaches![0];
         assert.ok(Math.abs(hole.at.z + 9) < 1e-6);
         if (hit === 0) originalRadius = hole.radius;
-        else assert.ok(hole.radius > originalRadius);
+        else {
+          assert.ok(hole.radius > originalRadius);
+          assert.equal(hole.through, true);
+        }
       } else assert.equal(c.breaches, undefined);
     }
     assert.equal(destroys, 1);
@@ -107,4 +110,37 @@ void test('larger masonry fragments rest at their own half-height', () => {
   for (let i = 0; i < 120; i++) stepFragment(p, 1 / 60, 0.21);
   assert.equal(p.y, 0.21);
   assert.equal(p.vy, 0);
+});
+
+void test('a second cannon strike opens a usable firing lane while adjacent masonry stays solid', () => {
+  const s = createTank();
+  s.status = 'playing';
+  s.enemies.forEach((e) => (e.active = false));
+  const c = s.cover.find((c) => c.kind === 'house')!;
+  s.cover = [c];
+  const shot = (x: number) => {
+    const hp = c.health;
+    s.shells.push({
+      id: ++s.serial,
+      x,
+      y: 3,
+      z: c.z + c.d / 2 + 2,
+      vx: 0,
+      vy: 0,
+      vz: -260,
+      age: 0,
+      enemy: false,
+      mg: false,
+      damage: 95,
+      source: 'player',
+    });
+    for (let i = 0; i < 8; i++) stepTank(s, 1 / 60, emptyTankInput());
+    s.shells = [];
+    return hp - c.health;
+  };
+  assert.equal(shot(c.x), 95);
+  assert.equal(shot(c.x), 95);
+  assert.ok(c.breaches?.[0].through);
+  assert.equal(shot(c.x), 0);
+  assert.ok(shot(c.x + 5) > 0);
 });

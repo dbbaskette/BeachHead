@@ -1,4 +1,9 @@
-import { BEACH_OBSTACLES, clearSegment, infantryRoute } from './navigation';
+import {
+  BARRIERS,
+  BEACH_OBSTACLES,
+  clearSegment,
+  infantryRoute,
+} from './navigation';
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
@@ -64,7 +69,9 @@ void describe('pillbox simulation', () => {
     assert.equal(battle.spawned, WAVE_COUNTS[0]);
     assert.ok(battle.soldiers.some((soldier) => soldier.phase === 'cover'));
     assert.ok(
-      battle.soldiers.some((soldier) => soldier.z === COVER_ROWS[0] - 2.1),
+      battle.soldiers.some(
+        (s) => s.phase === 'cover' && s.z < BARRIERS[s.lane].z,
+      ),
     );
     advance(battle, 5);
     assert.ok(battle.soldiers.some((soldier) => soldier.coverIndex >= 1));
@@ -165,7 +172,9 @@ void describe('pillbox simulation', () => {
         }
         assert.deepEqual(
           route.filter((p) => p.cover).map((p) => p.z),
-          COVER_ROWS.map((z) => z - 2.1),
+          BARRIERS.filter((_, i) => i % 5 === lane).map(
+            (o) => o.z - Math.max(2.1, o.halfZ + 0.8),
+          ),
         );
         assert.ok(Math.abs(route.at(-1)!.x) < 1);
       }

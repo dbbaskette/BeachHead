@@ -116,7 +116,7 @@ export function updateInfantryTactics(
     }
     return true;
   }
-  if ((s.rallyUntil ?? 0) > b.time) return true;
+  if ((s.rallyUntil ?? 0) - b.time > 1e-9) return true;
   if (
     (s.rushUntil ?? 0) > b.time ||
     s.z < -111 ||

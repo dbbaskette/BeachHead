@@ -1059,3 +1059,17 @@ void test('touch aiming is more forgiving: the same hand finishes with more of t
   }
   assert.ok(touch > mouse + 15, `touch ${touch / 3} mouse ${mouse / 3}`);
 });
+
+void test('the second raid can change its flank while the teaching raid stays fixed', () => {
+  const a = createFlak(FUSE, 1),
+    b = createFlak(FUSE, -1);
+  const raid2 = SORTIES.findIndex(
+    (s) => s.raid === 2 && s.kind === 'transport',
+  );
+  for (const s of [a, b]) {
+    spawnAircraft(s, 0);
+    spawnAircraft(s, raid2);
+  }
+  assert.deepEqual(a.planes[0], b.planes[0]);
+  assert.notEqual(a.planes[1].x, b.planes[1].x);
+});

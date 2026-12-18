@@ -110,7 +110,7 @@ export default function AirGame({
   campaign = false,
 }: {
   onReturn: () => void;
-  onContinue: () => void;
+  onContinue: (deniedCargo: number) => void;
   campaign?: boolean;
 }) {
   const host = useRef<HTMLDivElement>(null),
@@ -118,6 +118,8 @@ export default function AirGame({
     fallingBomb = useRef<HTMLDivElement>(null),
     gunSight = useRef<HTMLDivElement>(null),
     bombSight = useRef<HTMLDivElement>(null);
+  const checkpoint = useRef<AirBattle | null>(null);
+  const [retryHealth, setRetryHealth] = useState(0);
   const battle = useRef(createAirBattle()),
     scene = useRef<AirScene | null>(null),
     audio = useRef<AirAudio | null>(null),
@@ -178,12 +180,19 @@ export default function AirGame({
     else redrawRef.current();
     root.current?.focus();
   };
-  const start = () => {
+  const start = (retryPass = false) => {
     resetInput();
     notice.current = { text: '', until: 0 };
     setFocus(false);
     setKills([]);
-    battle.current = startAirBattle();
+    if (!retryPass) {
+      checkpoint.current = null;
+      setRetryHealth(0);
+    }
+    battle.current = checkpoint.current
+      ? structuredClone(checkpoint.current)
+      : startAirBattle();
+    battle.current.bombHeld = false;
     scene.current?.reset();
     audio.current?.reset();
     void audio.current?.start();
@@ -329,9 +338,22 @@ export default function AirGame({
                     publish();
                   }
                   if (event.type === 'phase') {
+                    if (b.phase === 'attack' && b.pass === 2) {
+                      checkpoint.current = structuredClone(b);
+                      setRetryHealth(Math.ceil(b.health));
+                      if (b.deniedCargo)
+                        notice.current = {
+                          text: 'Supply boats sunk · Southern flak delayed',
+                          until: b.time + 5,
+                        };
+                    }
                     publish();
                     // Keep the steering finger captured as the approach countdown ends.
-                    if (b.phase === 'attack' && b.pass === 0) continue;
+                    if (
+                      (b.phase === 'attack' && b.pass === 0) ||
+                      b.phase === 'exit'
+                    )
+                      continue;
                     setFocus(false);
                     controls.current.pad = { x: 0, y: 0 };
                     touchFiring.current.clear();
@@ -766,7 +788,8 @@ export default function AirGame({
               <path fill="#b0573c" d="M231 14 261 21 231 28Z" />
             </svg>
             <p className="air-identify">
-              Find the twin funnels and striped bow on the final pass.
+              Sink loaded carriers to delay southern flak. Look for twin funnels
+              and a striped bow on the final pass.
             </p>
             <dl>
               <div>
@@ -809,7 +832,11 @@ export default function AirGame({
                 ? ' Tap Focus to slow time during a pass.'
                 : ' Press C for the cockpit view.'}
             </p>
-            <button className="air-primary" disabled={!loaded} onClick={start}>
+            <button
+              className="air-primary"
+              disabled={!loaded}
+              onClick={() => start()}
+            >
               <Plane size={20} />
               {loaded ? 'Begin attack run' : 'Preparing the aircraft…'}
             </button>
@@ -866,7 +893,7 @@ export default function AirGame({
               </li>
             ))}
           </ul>
-          {hud.flak && attack && (
+          {hud.flak && (attack || hud.phase === 'exit') && (
             <p className="air-flak-warning">
               <TriangleAlert size={15} />{' '}
               {touch ? 'Flak · evade' : 'Flak — slide clear of the red ring'}
@@ -875,7 +902,7 @@ export default function AirGame({
           {touch ? (
             <>
               <TouchControls
-                key={hud.phase === 'approach' ? 'attack' : hud.phase}
+                key={hud.phase === 'turn' ? 'turn' : 'flight'}
                 horizontal={mode === 'level'}
                 mapAxis={mode === 'smooth' ? flightPad : undefined}
                 aimLabel={mode === 'level' ? 'Steer' : 'Fly'}
@@ -920,7 +947,7 @@ export default function AirGame({
                   value={hud.heat}
                 />
               </TouchControls>
-              {(attack || hud.phase === 'approach') && (
+              {hud.phase !== 'turn' && (
                 <div className="air-flight-tools">
                   <div
                     className="air-altitude"
@@ -1096,9 +1123,9 @@ export default function AirGame({
                       ? () => {
                           resetInput();
                           audio.current?.setPaused(true);
-                          onContinue();
+                          onContinue(battle.current.deniedCargo);
                         }
-                      : start
+                      : () => start()
                 }
               >
                 {paused ? (
@@ -1113,6 +1140,11 @@ export default function AirGame({
                   : hud.status === 'won' && campaign
                     ? 'Stage 4 — Hold the beach'
                     : 'Retry Stage 3'}
+              </button>
+            )}
+            {hud.status === 'lost' && retryHealth > 0 && (
+              <button className="air-back" onClick={() => start(true)}>
+                Retry final pass · {retryHealth}% hull
               </button>
             )}
             <button className="air-back" onClick={leave}>

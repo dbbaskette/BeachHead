@@ -152,7 +152,7 @@ function warningSignTexture() {
   return tex;
 }
 
-/** Static, deterministic battlefield dressing for the Stage 3 beach. */
+/** Static, deterministic battlefield dressing for the beach. */
 export class BeachDetail {
   private root = new THREE.Group();
   private geometries: THREE.BufferGeometry[] = [];
@@ -257,7 +257,7 @@ export class BeachDetail {
       stone,
       rockData,
       ([x, z, size], object) => {
-        object.position.set(x, size * 0.34, z);
+        object.position.set(x, size * 0.23, z);
         object.rotation.set(random() * 2, random() * 2, random() * 2);
         object.scale.set(
           size,
@@ -270,17 +270,17 @@ export class BeachDetail {
     const rubbleData = Array.from({ length: 34 }, (_, index) => {
       const side = index % 2 ? 1 : -1;
       return [
-        side * (20 + random() * 8),
+        side * (8 + random() * 13),
         -5 - random() * 23,
         0.35 + random() * 0.8,
       ] as [number, number, number];
     });
     this.addInstances(
-      geometry(new THREE.BoxGeometry(1, 1, 1)),
+      geometry(new THREE.DodecahedronGeometry(0.7, 0)),
       concrete,
       rubbleData,
       ([x, z, size], object) => {
-        object.position.set(x, size * 0.32, z);
+        object.position.set(x, size * 0.23, z);
         object.rotation.set(
           random() * 0.7,
           random() * Math.PI,
@@ -352,7 +352,7 @@ export class BeachDetail {
         grass,
         grassData,
         ([x, z, scale], object, index) => {
-          object.position.set(x, 0, z);
+          object.position.set(x, -0.05, z);
           object.rotation.y = (quarterTurn ? Math.PI / 2 : 0) + random() * 0.35;
           object.scale.set(scale, scale, scale);
           const jitter = ((index * 17) % 13) / 12;

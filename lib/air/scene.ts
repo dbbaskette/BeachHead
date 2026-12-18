@@ -30,7 +30,7 @@ function ringTexture() {
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 128;
   const c = canvas.getContext('2d')!;
-  c.fillStyle = 'rgba(255,255,255,0.16)';
+  c.fillStyle = 'rgba(255,255,255,0.035)';
   c.beginPath();
   c.arc(64, 64, 59, 0, Math.PI * 2);
   c.fill();
@@ -208,6 +208,9 @@ export class AirScene {
     }
     this.scene.fog = new THREE.FogExp2('#b0c4c6', 0.00017);
     this.scene.add(new THREE.HemisphereLight('#d4e4e4', '#5d6652', 0.85));
+    const rim = new THREE.DirectionalLight('#fff1cb', 1.15);
+    rim.position.set(-0.5, 0.4, -1);
+    this.scene.add(rim);
     const sun = this.sun;
     sun.castShadow = !this.touch.matches;
     sun.shadow.mapSize.set(2048, 2048);
@@ -419,7 +422,8 @@ export class AirScene {
     this.boats.length = 0;
     for (let i = 0; i < b.targets.length; i++) {
       const t = b.targets[i];
-      if (t.active && WATER_KINDS.has(t.kind)) this.boats.push(t);
+      if (t.active && t.health > 0 && WATER_KINDS.has(t.kind))
+        this.boats.push(t);
     }
     this.boats.sort(
       (a, c) =>
@@ -430,7 +434,7 @@ export class AirScene {
     this.oceanShips.length = boatCount;
     for (let i = 0; i < boatCount; i++) {
       const t = this.boats[i];
-      const len = t.kind === 'command' ? 124 : t.half.x * 2;
+      const len = t.kind === 'command' ? 124 : t.half.x * 2.5;
       let ship = this.oceanShips[i];
       if (!ship) {
         ship = {

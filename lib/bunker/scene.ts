@@ -241,6 +241,7 @@ export class BunkerScene {
   onResize?: () => void;
   private environment: T.WebGLRenderTarget;
   private resources = new Set<T.Texture>();
+  private slowFrames = 0;
   private sunIntensity = 170;
   private warming = false;
   private mobileLights: BunkerMobileLights;
@@ -728,8 +729,15 @@ export class BunkerScene {
       [-0.025, -0.085, -0.23],
     );
     addWeaponDetail(this.weapon, this.metal, this.dark, this.wood);
+    // Weather only the viewmodel. The original steel is also used by the scenery.
+    const gunMetal = this.metal.clone();
+    gunMetal.color.set('#626963');
+    gunMetal.roughness = 0.78;
     this.weapon.traverse((o) => {
-      if (o instanceof T.Mesh) o.castShadow = false;
+      if (o instanceof T.Mesh) {
+        o.castShadow = false;
+        if (o.material === this.metal) o.material = gunMetal;
+      }
     });
     this.muzzle = createMuzzleFlashMesh(0.75);
     this.muzzle.position.set(0, 0.009, -0.72);
@@ -1436,6 +1444,21 @@ export class BunkerScene {
     const active = b.status === 'playing',
       frame = active ? dt : 0;
     this.visualTime += frame;
+    if (this.post && frame > 0 && !this.warming) {
+      // Drop the extra geometry pass under sustained pressure. Recover slowly
+      // so a borderline frame time never flickers between quality settings.
+      this.slowFrames = Math.max(
+        0,
+        Math.min(
+          90,
+          this.slowFrames + (frame > 1 / 36 ? 3 : frame < 1 / 52 ? -1 : 0),
+        ),
+      );
+      if (this.slowFrames > 36) this.post.ao.enabled = false;
+      if (this.slowFrames > 75) this.post.bloom.enabled = false;
+      if (this.slowFrames < 24) this.post.bloom.enabled = true;
+      if (this.slowFrames === 0) this.post.ao.enabled = true;
+    }
     this.effects(events);
     const obstacles = worldSolids(b);
     this.doors.forEach(
@@ -1480,7 +1503,15 @@ export class BunkerScene {
     // Dimmed, never hidden: toggling `visible` or `castShadow` changes the light set and
     // makes three.js recompile every material on screen, which froze the game mid-corridor.
     this.embrasureSun.intensity = nearEmbrasure ? this.sunIntensity : 0;
-    this.embrasureSun.shadow.autoUpdate = nearEmbrasure;
+    this.embrasureSun.shadow.autoUpdate = false;
+    if (
+      nearEmbrasure &&
+      (this.warming ||
+        !frame ||
+        Math.floor(this.visualTime * 20) !==
+          Math.floor((this.visualTime - frame) * 20))
+    )
+      this.embrasureSun.shadow.needsUpdate = true;
     this.mobileLights.update(this.camera.position, frame, (pos) =>
       vis.has(roomIndexAt(pos.x, pos.z)),
     );

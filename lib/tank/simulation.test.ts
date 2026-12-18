@@ -496,3 +496,32 @@ void test('a sideways swipe places the ground impact on the marker while the hul
     assert.ok(Math.abs(hit.at.z - (s.z + 28 * dz)) < 0.0001);
   }
 });
+
+void test('a retreat cannot freeze the engineers and an accurate shell buys time only once', () => {
+  const s = active();
+  s.z = -105;
+  s.enemies = s.enemies.filter((e) => e.kind === 'demolition');
+  advance(s, 0.1);
+  const clock = s.demolition;
+  s.z = -90;
+  advance(s, 1);
+  assert.ok(s.demolition < clock - 0.95);
+  const post = s.enemies[0];
+  s.cover = [];
+  s.shells.push({
+    id: 999,
+    x: post.x,
+    y: post.y,
+    z: post.z + 3,
+    vx: 0,
+    vy: 0,
+    vz: -200,
+    age: 0,
+    enemy: false,
+    mg: false,
+    damage: 95,
+    source: 'player',
+  });
+  advance(s, 0.1);
+  assert.ok(s.delayed && s.demolition > clock + 18);
+});

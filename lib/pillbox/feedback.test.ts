@@ -7,6 +7,7 @@ import {
   GRENADE_DAMAGE,
   GRENADE_FLIGHT,
   JEEP_FIRST_DELAY,
+  LANES,
   MORTAR_DAMAGE,
   STREAK_BONUS,
   STREAK_BONUS_CAP,
@@ -235,6 +236,6 @@ void test('landing craft announce the ramp dropping once each', () => {
   }
   assert.deepEqual(
     [...ramps].sort((a, c) => a - c),
-    b.landingCraft.map((c) => c.x).sort((a, c) => a - c),
+    [...LANES],
   );
 });

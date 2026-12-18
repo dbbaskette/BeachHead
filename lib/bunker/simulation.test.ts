@@ -550,3 +550,18 @@ void test('planting pauses, cancels when moving or switching weapons, and escape
   finishBunker(b);
   assert.equal(b.status, 'playing');
 });
+
+void test('a short hitch advances the escape clock in two bounded steps and pause stops it', () => {
+  const b = active();
+  b.mission = 'escape';
+  b.charges = [true, true];
+  b.fuse = 0.15;
+  stepBunker(b, emptyInput(), 0.1);
+  assert.ok(Math.abs(b.fuse - 0.05) < 1e-6);
+  b.status = 'paused';
+  stepBunker(b, emptyInput(), 1);
+  assert.ok(b.fuse > 0);
+  b.status = 'playing';
+  stepBunker(b, emptyInput(), 0.1);
+  assert.equal(b.status, 'lost');
+});

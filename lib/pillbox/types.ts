@@ -29,6 +29,10 @@ export interface Infantry {
   foxholeId?: number;
   role?: 'rifle' | 'machine-gun' | 'mortar';
   squadId?: number;
+  pinnedUntil?: number;
+  lastWreck?: number;
+  detour?: { x: number; z: number }[];
+  behindWreck?: boolean;
   suppression?: number;
   coverElapsed?: number;
   exposed?: boolean;
@@ -45,6 +49,10 @@ export interface LandingCraft {
   lane: number;
   x: number;
   z: number;
+  berth: number;
+  heading: number;
+  unloadIn: number;
+  wake: number;
   capacity: number;
   passengers: number;
   ramp: number;
@@ -93,7 +101,7 @@ export function grenadeFlight(g: Grenade) {
 }
 export const JEEP_HEALTH = 18;
 /** Seconds before the first reinforcement jeep of each wave; wave one leaves time to learn the gun. */
-export const JEEP_FIRST_DELAY = [20, 10, 6] as const;
+export const JEEP_FIRST_DELAY = [15, 10, 6] as const;
 export const JEEP_INTERVAL = 9;
 export const GRENADE_DAMAGE = 10;
 export const MORTAR_DAMAGE = 8;
@@ -197,6 +205,7 @@ export type PillboxEvent =
       z: number;
     }
   | { type: 'grenade-thrown'; id: number; x: number; z: number }
+  | { type: 'splash' | 'jam'; x: number; z: number }
   | { type: 'ramp-down'; x: number; z: number }
   | { type: 'jeep-inbound'; x: number; z: number; side: number }
   | { type: 'wave'; wave: number }

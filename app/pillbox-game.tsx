@@ -171,7 +171,7 @@ const ROUTINE_MESSAGES = new Set([
 const URGENT =
   /incoming|breach|grenade from|mortar|jeep inbound|overheated|smoke/i;
 const WAVE_DETAIL = [
-  'Landing craft inbound. Hold your fire until the ramps drop.',
+  'Short bursts. Silence the gunners or jam a ramp before it opens.',
   'Heavier assault. Watch for MG teams and jeeps on the flanks.',
   'Final assault. Everything they have left is coming ashore.',
 ];
@@ -182,15 +182,18 @@ export default function PillboxGame({
   onReturn,
   onContinue,
   campaign = false,
+  deniedCargo = 0,
 }: {
   onReturn: () => void;
   onContinue?: () => void;
   campaign?: boolean;
+  deniedCargo?: number;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const aimSurface = useRef<HTMLDivElement>(null);
   const root = useRef<HTMLElement>(null);
   const battle = useRef(createPillboxBattle());
+  const supplyDelay = useRef(deniedCargo ? 7 : 0);
   const scene = useRef<PillboxScene | null>(null);
   const audio = useRef<PillboxAudio | null>(null);
   const held = useRef(false);
@@ -223,7 +226,10 @@ export default function PillboxGame({
       banner: {
         id: ++cueId.current,
         title: `Wave ${wave} / ${WAVE_COUNTS.length}`,
-        detail: WAVE_DETAIL[wave - 1] ?? '',
+        detail:
+          wave === 1 && supplyDelay.current
+            ? 'Air strike disrupted supplies · First jeep delayed 7 seconds'
+            : (WAVE_DETAIL[wave - 1] ?? ''),
         until: performance.now() + 3600,
       },
     });
@@ -256,6 +262,7 @@ export default function PillboxGame({
     setZoom(false);
     scene.current?.setPhoneZoom(false);
     battle.current = createPillboxBattle();
+    battle.current.jeepTimer += supplyDelay.current;
     battle.current.status = 'playing';
     release();
     cuesRef.current = NO_CUES;
@@ -487,6 +494,13 @@ export default function PillboxGame({
             true,
           );
           break;
+        case 'splash':
+          soundEngine.cue('boots', { pan: pan(event.x), distance: 0.62 });
+          break;
+        case 'jam':
+          soundEngine.cue('latch', { pan: pan(event.x) });
+          callout('Ramp jammed · Seven seconds gained', now, true);
+          break;
         case 'ramp-down':
           soundEngine.cue('ramp', { pan: pan(event.x), distance: 0.7 });
           break;
@@ -554,6 +568,17 @@ export default function PillboxGame({
             side = pan(j.x);
           }
         }
+      const inbound = b.landingCraft
+        .filter((c) => c.phase === 'approach')
+        .sort((a, b) => b.z - a.z);
+      for (let i = 0; i < 2; i++) {
+        const c = inbound[i];
+        soundEngine.setBoat(
+          i,
+          c && b.status === 'playing' ? (220 + c.z) / 90 : 0,
+          c ? pan(c.x) : 0,
+        );
+      }
       soundEngine.setEngine(
         b.status === 'playing' && level ? 0.25 + level * 0.75 : 0,
         side,
@@ -644,7 +669,7 @@ export default function PillboxGame({
     import('@/lib/pillbox/scene')
       .then(async ({ PillboxScene }) => {
         if (cancelled) return;
-        scene.current = new PillboxScene(element);
+        scene.current = new PillboxScene(element, campaign);
         await scene.current.ready;
         if (cancelled) return;
         const redraw = () => {
@@ -762,7 +787,7 @@ export default function PillboxGame({
       audio.current = null;
     };
     // The animation and event listeners intentionally read the current battle through refs.
-  }, []);
+  }, [campaign]);
   useEffect(() => {
     audio.current?.setEnabled(sound);
   }, [sound]);
@@ -879,7 +904,7 @@ export default function PillboxGame({
               </span>
             </span>
           )}
-          {phone && playing && (
+          {playing && (
             <button
               aria-label="2× beach sight"
               aria-pressed={zoom}
@@ -1043,8 +1068,8 @@ export default function PillboxGame({
           {touch ? (
             <p className="touch-briefing-hint">
               Swipe the beach or the left pad to aim. Lift and swipe again to
-              keep moving. Hold Fire with your other thumb for short bursts.
-              {phone && ' Tap 2× for a closer look at the landing craft.'}
+              keep moving. Hold Fire with your other thumb for short bursts. Use
+              2× for a closer look at the landing craft.
             </p>
           ) : (
             <ul className="pbx-orders-list">

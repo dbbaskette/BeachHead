@@ -322,6 +322,7 @@ export type BunkerState = {
   medkit: boolean;
   supplies: boolean[];
   mission: 'search' | 'plant' | 'escape';
+  fuse: number;
   weapon: 'mp40' | 'charge';
   charges: boolean[];
   planting: number | null;
@@ -372,6 +373,7 @@ export function createBunker(): BunkerState {
     medkit: true,
     supplies: [true, true],
     mission: 'search',
+    fuse: 90,
     weapon: 'mp40',
     charges: [false, false],
     planting: null,
@@ -685,8 +687,20 @@ export function finishBunker(b: BunkerState) {
   if (b.status === 'cinematic') b.status = 'won';
 }
 export function stepBunker(b: BunkerState, input: Input, delta: number) {
-  if (b.status !== 'playing') return;
+  if (b.status !== 'playing' || !Number.isFinite(delta)) return;
+  if (delta > 0.05) {
+    stepBunker(b, input, 0.05);
+    stepBunker(b, input, Math.min(0.05, delta - 0.05));
+    return;
+  }
   const dt = clamp(delta, 0, 0.05);
+  if (b.mission === 'escape') {
+    b.fuse = Math.max(0, b.fuse - dt);
+    if (!b.fuse) {
+      b.status = 'lost';
+      return;
+    }
+  }
   b.time += dt;
   for (const d of b.doors)
     if (d.opening) d.progress = Math.min(1, d.progress + dt * 0.85);
@@ -763,6 +777,13 @@ export function stepBunker(b: BunkerState, input: Input, delta: number) {
         b.plantTime = 0;
         if (b.charges.every(Boolean)) {
           b.mission = 'escape';
+          for (const guard of b.guards) {
+            if (guard.health <= 0) continue;
+            guard.alert = true;
+            guard.lastX = 0;
+            guard.lastZ = -17;
+            guard.memory = 30;
+          }
           b.weapon = 'mp40';
         }
       }

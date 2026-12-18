@@ -1,5 +1,5 @@
 'use client';
-import { lazy, Suspense, useReducer } from 'react';
+import { lazy, Suspense, useReducer, useState } from 'react';
 import { campaignReducer, INITIAL_CAMPAIGN } from '@/lib/campaign';
 import NavalGame from './naval-game';
 const PillboxGame = lazy(() => import('./pillbox-game'));
@@ -13,7 +13,11 @@ export default function Campaign() {
     campaignReducer,
     INITIAL_CAMPAIGN,
   );
-  const menu = () => dispatch({ type: 'menu' });
+  const [cargo, setCargo] = useState(0);
+  const menu = () => {
+    setCargo(0);
+    dispatch({ type: 'menu' });
+  };
   const advance = () => dispatch({ type: 'advance' });
   return mission === 'naval' ? (
     <NavalGame
@@ -33,7 +37,14 @@ export default function Campaign() {
     <Suspense
       fallback={<div className="air-loading">Preparing air assault…</div>}
     >
-      <AirGame campaign={campaign} onContinue={advance} onReturn={menu} />
+      <AirGame
+        campaign={campaign}
+        onContinue={(count) => {
+          setCargo(count);
+          advance();
+        }}
+        onReturn={menu}
+      />
     </Suspense>
   ) : mission === 'tank' ? (
     <Suspense
@@ -60,7 +71,12 @@ export default function Campaign() {
     <Suspense
       fallback={<div className="air-loading">Preparing the position…</div>}
     >
-      <PillboxGame onContinue={advance} campaign={campaign} onReturn={menu} />
+      <PillboxGame
+        deniedCargo={campaign ? cargo : 0}
+        onContinue={advance}
+        campaign={campaign}
+        onReturn={menu}
+      />
     </Suspense>
   );
 }

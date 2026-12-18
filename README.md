@@ -64,7 +64,7 @@ Choose **Fine**, **Normal** or **Quick** on the touch menu or pause screen to ad
 
 ![Stage 5 concept artwork: a first-person view inside a coastal gun emplacement with tunnels below.](public/images/stage-4-bunker-concept.jpg)
 
-Infiltrate a twelve-area underground bunker with a barracks, infirmary, stores, records vault, generator room and radio command room. The east wing forms a second route through the complex. Find the radio racks, plant **two demolition charges**, and return to the gun-room exit. You do not need to eliminate every guard.
+Infiltrate a twelve-area underground bunker with a barracks, infirmary, stores, records vault, generator room and radio command room. The east wing forms a second route through the complex. Find the radio racks, plant **two demolition charges**, and return to the gun-room exit within 90 seconds. Surviving guards search the junction once both charges are armed.
 
 Press **C** to equip charges, **E** to plant a nearby charge or open a door, **G** to throw a grenade, and **M** for the floor plan. Stay still for the short planting animation. Touch controls have separate charge and contextual placement buttons. Medical supplies and ammunition are available in the infirmary and records vault.
 
@@ -86,7 +86,7 @@ Command a Sherman through a compact Normandy village after the cliff guns fall. 
 
 **Desktop:** WASD drives/steers independently of the turret. Mouse or arrows aim; click / Space fires; Q switches cannon/MG; R repairs damaged components while stationary; Z or right-click zooms, C centers the turret, M shows the route map, and Esc pauses. The repair button also starts a cancellable repair. **Mobile:** left pad drives, right pad or a battlefield swipe aims, and the separate Fire button shoots. Dragging on Fire also aims, so one thumb can aim/fire while the other drives. Switch and Repair buttons stay beside the pads.
 
-Frontal armor reduces damage; a rocket into the flank or rear can break a track, which leaves the tank limping at reduced speed, and enemy tank hits can slow the turret. Repairs take 3.5 seconds and movement or firing interrupts them. The mission ends with a scored debrief and a medal. Hits tear openings in house walls, exposing brickwork and leaving rubble below. Repeated hits widen the damage until the house collapses. Tracks and road wheels animate, and recoil, dust, muzzle flashes and wreck smoke respond to combat. No enemy health labels appear in the field of view. Choose Stage 6 directly or continue from a Stage 5 victory.
+Frontal armor reduces damage; a rocket into the flank or rear can break a track, which leaves the tank limping at reduced speed, and enemy tank hits can slow the turret. Repairs take 3.5 seconds and movement or firing interrupts them. The mission ends with a scored debrief and a medal. Hits tear openings in house walls, exposing brickwork and leaving rubble below. Two cannon hits in the same spot can open a firing lane through a house. Once the bridge alarm sounds, reversing leaves the clock running. A nonlethal cannon hit on the demolition post buys 20 seconds once. Tracks and road wheels animate, and recoil, dust, muzzle flashes and wreck smoke respond to combat. No enemy health labels appear in the field of view. Choose Stage 6 directly or continue from a Stage 5 victory.
 
 [Implementation and verification notes](docs/stage-6-breakout.md).
 
@@ -96,7 +96,7 @@ Frontal armor reduces damage; a rocket into the flank or rear can break a track,
 
 **PLAYABLE · GUIDED FIGHTER-BOMBER MISSION**
 
-Fly three guided passes across the bay, along the beach and against the striped command transport. Steer the plane with the mouse, WASD or the arrow keys. The plane banks and pitches as you move and settles into a shallow dive when you let go. The white crosshair follows the nose. Holding Strafe fires both streams forward toward a fixed point. There is no automatic tracking or firing.
+Fly three guided passes across the bay, along the beach and against the striped command transport. Steer the plane with the mouse, WASD or the arrow keys. The plane banks and pitches as you move and settles into a shallow dive when you let go. The white crosshair follows the nose. Holding Strafe fires both streams forward toward a fixed point. Keep steering through extraction. If you lose on the last pass, retry it with the same remaining health and enemy defenses. Destroy loaded carriers to delay southern flak and, on continuing directly into campaign Stage 4, delay the first jeep by seven seconds.
 
 The amber ring previews where a bomb released now would land. Each bomb carries the plane’s motion at release and falls independently as you fly on. A green **DROP** cue and a tone signal a possible hit. Red circles warn of incoming flak. Each pass starts with **four bombs**. Destroy the command transport and survive the exit to win. Press **C** to switch between chase and cockpit views. The mission lasts about **2½ minutes** at normal speed.
 
@@ -128,6 +128,7 @@ Portrait and landscape are supported; landscape offers the widest view. Menus sc
 <summary><strong>Field notes: naval gunnery</strong></summary>
 
 - Sink all three warships before your ship is destroyed. You have unlimited shells and a 2.2-second reload. Impact fires follow the struck part of the hull; sinking ships list, flood and leave drifting wreckage.
+- Vanguard is under your sights at the start. Corsair accelerates after the first splash. Hitting a ship while it is ranging you interrupts its salvo.
 - Lead a moving target, then watch where the splashes fall to correct bearing and range. Tracking reports a target's position without automatically aiming at it.
 - The gun pose, muzzle flashes and shell launch share one firing solution. Flight timing and gun elevations are compressed for arcade play.
 - Vertical mouse aiming compensates for perspective at longer ranges. The visible cursor updates every rendered frame.
@@ -140,7 +141,7 @@ Portrait and landscape are supported; landscape offers the widest view. Menus sc
 
 - Fire controlled bursts. Overheating locks the gun until it cools; a better barrel can be chosen between waves.
 - Soldiers occupy foxholes, peek and duck. Catch them exposed or use a rifle grenade to clear cover. Bullets pass through smoke; terrain and cover can protect soldiers.
-- Stop reinforcement jeeps before they unload, silence craft gunners, and damage ramps to delay the landing. Watch for grenade throws and mortar or MG crews.
+- Toggle 2× to check the ramps. Each boat unloads independently. Jam a ramp to buy seven seconds or silence its gunner. Stop reinforcement jeeps before they unload and watch for squads taking cover behind wrecks. Watch for grenade throws and mortar or MG crews.
 - G throws a rifle grenade toward your aim point, up to 115 m. V calls earned air support along the aimed line. Both actions also have buttons.
 - After each wave, choose bunker repair, an improved barrel or extra grenades. Hold through three waves; retry starts Stage 4 again.
 - Red rings on the sand mark where a grenade or mortar round will land. Chips at the edge of the view call out jeeps, MG teams and mortar crews by flank, and a note names what just hit the bunker and from which side.

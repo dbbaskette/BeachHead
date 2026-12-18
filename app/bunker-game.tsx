@@ -68,6 +68,7 @@ const snapshot = (b: BunkerState) => ({
   door: !!nearbyDoor(b),
   reloading: b.reload > 0,
   mission: b.mission,
+  fuse: Math.ceil(b.fuse),
   charges: b.charges.filter(Boolean).length,
   weapon: b.weapon,
   chargeSite: nearbyChargeSite(b),
@@ -294,7 +295,7 @@ export default function BunkerGame({
     };
     const tick = (stamp: number) => {
       if (cancelled) return;
-      const dt = Math.min(0.05, (stamp - (last || stamp)) / 1000);
+      const dt = Math.min(0.1, (stamp - (last || stamp)) / 1000);
       last = stamp;
       const input = keyboard.current.read(keys.current, dt);
       input.forward -= controls.current.axis.y;
@@ -306,23 +307,47 @@ export default function BunkerGame({
         controls.current.turn.x * dt * 650,
         controls.current.turn.y * dt * 520,
       );
+      const oldSteps = battle.current.steps;
+      const oldFuse = Math.ceil(battle.current.fuse);
       stepBunker(battle.current, input, dt);
+      const player = battle.current;
+      if (Math.floor(player.steps / 1.45) !== Math.floor(oldSteps / 1.45))
+        audio.current?.cue('step');
+      if (
+        Math.ceil(player.fuse) !== oldFuse &&
+        (oldFuse < 15 || oldFuse % 5 === 0)
+      )
+        audio.current?.cue('alarm');
+
       voices.current?.stopDeadSpeakers(battle.current.guards);
       const callout = voiceDirector.current.update(battle.current);
       if (callout) voices.current?.play(callout);
       const events = battle.current.effects.splice(0);
       for (const e of events) {
-        if (e.kind === 'shot' || e.kind === 'enemy')
-          audio.current?.play('fire', {
-            distance: e.kind === 'enemy' ? 0.65 : 0.05,
-          });
+        const dx = e.x - player.x,
+          dz = e.z - player.z;
+        const range = Math.hypot(dx, dz);
+        const spatial = {
+          pan:
+            (dx * Math.cos(player.yaw) - dz * Math.sin(player.yaw)) /
+            Math.max(1, range),
+          distance: Math.min(1, range / 24),
+        };
+        if (e.kind === 'shot') audio.current?.play('fire', { distance: 0.04 });
         else if (e.kind === 'hurt') audio.current?.play('damage');
-        else if (e.kind === 'blast')
-          audio.current?.play('impact', { distance: 0.05 });
-        else if (e.kind === 'bounce' || e.kind === 'door')
-          audio.current?.play('impact', { distance: 0.8 });
-        else if (e.kind === 'stone')
-          audio.current?.play('impact', { distance: 0.9 });
+        else if (
+          e.kind === 'door' ||
+          e.kind === 'reload' ||
+          e.kind === 'charge'
+        )
+          audio.current?.cue('latch', spatial);
+        else if (
+          e.kind === 'enemy' ||
+          e.kind === 'stone' ||
+          e.kind === 'bounce' ||
+          e.kind === 'blast'
+        )
+          audio.current?.cue(e.kind, spatial);
       }
       if (battle.current.status !== before) {
         clear();
@@ -508,7 +533,7 @@ export default function BunkerGame({
           />
           <div className="bunker-objective">
             {hud.mission === 'escape'
-              ? 'Charges armed · Return to the gun room and exit to the beach'
+              ? `Fuse ${hud.fuse}s · Return through the gun room to the beach`
               : hud.mission === 'plant'
                 ? `Radio room · Plant charges on both racks (${hud.charges}/2)`
                 : 'Find the radio command room · Follow RADIO signs'}
@@ -723,12 +748,14 @@ export default function BunkerGame({
             <p>
               {error ||
                 (hud.status === 'ready'
-                  ? 'Infiltrate the coastal battery. Search twelve underground spaces, find the radio command room, plant two demolition charges and get back to the beach. Detonation begins only after you escape.'
+                  ? 'Infiltrate the coastal battery. Search twelve underground spaces, find the radio command room, plant two demolition charges and get back to the beach. Once armed, you have 90 seconds to escape.'
                   : hud.status === 'paused'
                     ? 'Take a breath. The bunker will wait.'
                     : hud.status === 'won'
                       ? 'Both radio racks are destroyed. The coastal gun emplacement has collapsed, and you made it back to the landing beach. Mission complete.'
-                      : 'The guards held the bunker. Use the doorways for cover and keep moving when they fire.')}
+                      : hud.fuse === 0
+                        ? 'The charges went off before you reached the beach. Clear the return route before planting.'
+                        : 'The guards held the bunker. Use the doorways for cover and keep moving when they fire.')}
             </p>
             {hud.status === 'ready' && (
               <>

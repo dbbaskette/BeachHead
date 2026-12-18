@@ -169,6 +169,25 @@ void describe('NavalAudio', () => {
     globalThis.fetch = originalFetch;
   });
 
+  void test('the opening gun report survives a delayed audio resume', async () => {
+    class SlowContext extends FakeAudioContext {
+      async resume() {
+        await Promise.resolve();
+        this.state = 'running';
+      }
+    }
+    Object.defineProperty(globalThis, 'AudioContext', {
+      configurable: true,
+      value: SlowContext,
+    });
+    const audio = new NavalAudio();
+    const started = audio.start();
+    audio.play('fire');
+    await started;
+    assert.equal(FakeAudioContext.instances[0].sources.length, 1);
+    audio.dispose();
+  });
+
   void test('preloads bytes without creating an AudioContext', async () => {
     const audio = new NavalAudio();
     await audio.preload();

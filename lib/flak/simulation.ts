@@ -78,6 +78,8 @@ export type FlakEvent = {
   value?: number;
 };
 export type FlakState = {
+  flank: number;
+  damage: { bomb: number; fighter: number; infantry: number };
   status: 'ready' | 'playing' | 'paused' | 'won' | 'lost';
   time: number;
   yaw: number;
@@ -290,9 +292,11 @@ export function eyePosition(
 ): Vec {
   return cradlePoint(s, 0, EYE_UP, -EYE_BACK, out);
 }
-export function createFlak(fuse = FUSE): FlakState {
+export function createFlak(fuse = FUSE, flank = 1): FlakState {
   return {
     status: 'ready',
+    flank,
+    damage: { bomb: 0, fighter: 0, infantry: 0 },
     time: 0,
     yaw: -0.82,
     pitch: 0.27,
@@ -420,7 +424,9 @@ const ENTRY: Record<AircraftKind, number> = {
 export function spawnAircraft(s: FlakState, index: number) {
   const { kind, lane, slot } = SORTIES[index];
   const station = kind === 'fighter' ? STATIONS[slot % STATIONS.length] : null;
-  const across = lane + (station ? station[0] : 0),
+  const across =
+      (SORTIES[index].raid === 2 ? s.flank : 1) *
+      (lane + (station ? station[0] : 0)),
     along = ENTRY[kind] + (station ? station[2] : 0);
   // Every raid follows the same offshore-to-inland bearing. Bombers pass over
   // the battery, transports run in along the shore, and all of them appear far
@@ -727,6 +733,7 @@ function flyTrooper(s: FlakState, p: Trooper, dt: number) {
   const range = Math.hypot(dx, dz);
   if (range <= ASSAULT_RANGE) {
     s.integrity -= ASSAULT_DAMAGE;
+    s.damage.infantry += ASSAULT_DAMAGE;
     s.assaults++;
     p.state = 'spent';
     p.ground = 0;
@@ -873,6 +880,7 @@ export function stepFlak(
         const distance = Math.hypot(b.x - BATTERY.x, b.z - BATTERY.z);
         const damage = Math.max(0, 24 - distance * 0.5);
         s.integrity -= damage;
+        s.damage.bomb += damage;
         s.events.push({
           kind: 'blast',
           at: { x: b.x, y: 0, z: b.z },
@@ -889,7 +897,10 @@ export function stepFlak(
       r.vy -= GRAVITY * dt;
       if (r.y <= 0) {
         const near = Math.hypot(r.x - BATTERY.x, r.z - BATTERY.z) < 10;
-        if (near) s.integrity -= STRAFE_DAMAGE;
+        if (near) {
+          s.integrity -= STRAFE_DAMAGE;
+          s.damage.fighter += STRAFE_DAMAGE;
+        }
         s.events.push({
           kind: 'strike',
           at: { x: r.x, y: 0, z: r.z },

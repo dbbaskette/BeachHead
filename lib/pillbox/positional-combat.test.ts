@@ -307,3 +307,36 @@ void test('tactical models reuse resources and dispose when the stage exits', ()
   assert.equal(scene.children.length, 0);
   assert.equal(disposed, resources.size);
 });
+
+void test('near misses pin an exposed runner briefly and wrecks grant temporary cover without consuming a wall', () => {
+  const b = isolated(),
+    s = troop(8);
+  s.waypoint = 0;
+  s.coverIndex = 0;
+  s.z = -131;
+  b.soldiers = [s];
+  aimPillbox(b, 3, -131);
+  stepPillbox(b, 0.01, true);
+  const pinned = s.z;
+  advance(b, 0.45);
+  assert.equal(s.z, pinned);
+  assert.equal(s.crawling, true);
+  advance(b, 0.35);
+  assert.ok(s.z > pinned);
+  b.jeeps.push({
+    id: 11,
+    phase: 'wreck',
+    side: 1,
+    health: 0,
+    x: s.x,
+    z: s.z + 3,
+    timer: 0,
+    passengers: 0,
+    waypoint: 0,
+  });
+  advance(b, 0.1);
+  assert.equal(s.phase, 'cover');
+  advance(b, 1.8);
+  assert.equal(s.phase, 'advance');
+  assert.equal(s.coverIndex, 0);
+});

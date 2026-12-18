@@ -14,9 +14,9 @@ function landedSquad() {
   b.status = 'playing';
   b.jeepSpawned = 1;
   b.landingCraft.forEach((c) => (c.gunnerHealth = 0));
-  for (let i = 0; i < 400 && b.soldiers.length < 3; i++)
+  for (let i = 0; i < 400 && !b.soldiers.some((s) => s.id === 3); i++)
     stepPillbox(b, 0.025, false);
-  assert.equal(b.soldiers.length, 3);
+  assert.ok(b.soldiers.some((s) => s.id === 3));
   b.spawnTimer = 1000;
   return b;
 }
@@ -69,7 +69,7 @@ void test('released smoke persists after a kill, freezes on pause, permits hits 
 
 void test('selected infantry crawl behind barricades, stay protected, then stand clear of cover', () => {
   const b = landedSquad();
-  const s = b.soldiers[2];
+  const s = b.soldiers.find((s) => s.id === 3)!;
   assert.equal(s.id, 3);
   b.soldiers = [s];
   let sawCrawl = false,
@@ -132,6 +132,10 @@ void test('carriers throw at different stages of the assault, once per assigned 
     const b = landedSquad();
     const s = b.soldiers[0];
     b.soldiers = [s];
+    // Isolate the throw from any earlier actions during independent unloading.
+    b.smoke = [];
+    s.smokeMask = 0;
+    s.smokeState = undefined;
     s.id = id;
     delete s.landingCraftId;
     s.speed = 0;
@@ -165,7 +169,7 @@ void test('foxhole routes clear obstacles and troops hide, emerge, then complete
       }
     }
   const b = landedSquad(),
-    s = b.soldiers[2];
+    s = b.soldiers.find((s) => s.id === 3)!;
   b.soldiers = [s];
   let hidden = false,
     emerged = false;

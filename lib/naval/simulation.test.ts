@@ -36,10 +36,13 @@ function advance(
 }
 
 function aimAt(state: Battle, ship: EnemyShip): void {
+  const x =
+    ship.x +
+    33 * Math.min(1.7, Math.max(0, (ship.evasiveUntil ?? 0) - state.time));
   setAim(
     state,
-    (Math.atan2(ship.x, -ship.z) * 180) / Math.PI,
-    Math.hypot(ship.x, ship.z),
+    (Math.atan2(x, -ship.z) * 180) / Math.PI,
+    Math.hypot(x, ship.z),
   );
 }
 
@@ -297,4 +300,23 @@ void describe('naval combat simulation', () => {
       shellPosition(quarterSteps.shells[0]),
     );
   });
+});
+
+void test('opening salvo interrupts a ranging ship and Corsair sprints beyond unled fire', () => {
+  const b = createBattle();
+  b.status = 'playing';
+  b.ships[1].nextFire = 3;
+  fireAt(b, b.ships[1]);
+  assert.ok(b.ships[1].nextFire > 10);
+  assert.match(b.message, /interrupted/);
+  advance(b, 1);
+  const escort = b.ships[0];
+  setAim(
+    b,
+    (Math.atan2(escort.x, -escort.z) * 180) / Math.PI,
+    Math.hypot(escort.x, escort.z),
+  );
+  assert.ok(fire(b));
+  assert.ok(advance(b, 2).some((e) => e.type === 'miss'));
+  assert.equal(escort.health, 100);
 });

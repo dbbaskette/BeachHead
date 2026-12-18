@@ -35,6 +35,12 @@ export type PillboxCue =
   | 'ricochet'
   | 'blast'
   | 'whistle'
+  | 'step'
+  | 'boots'
+  | 'latch'
+  | 'bounce'
+  | 'stone'
+  | 'enemy'
   | 'ramp'
   | 'thump'
   | 'wave-start'
@@ -67,6 +73,12 @@ const CUE_TRIM: Record<PillboxCue, number> = {
   ricochet: 1.3,
   blast: 1,
   whistle: 2.2,
+  step: 1,
+  boots: 1.6,
+  latch: 1.4,
+  bounce: 1.2,
+  stone: 1,
+  enemy: 1.5,
   ramp: 2,
   thump: 1,
   'wave-start': 1,
@@ -108,6 +120,7 @@ export class PillboxAudio {
   private noise: AudioBuffer | null = null;
   private readonly synthVoices = new Set<() => void>();
   private ambient: GainNode | null = null;
+  private boats: { gain: GainNode; pan: StereoPannerNode }[] = [];
   private engine: { gain: GainNode; pan: StereoPannerNode } | null = null;
   private loops: AudioScheduledSourceNode[] = [];
   private distantTimer: ReturnType<typeof setInterval> | null = null;
@@ -176,7 +189,15 @@ export class PillboxAudio {
     );
   }
 
-  /** Idle rumble of a jeep on the beach: `level` 0 is silence, 1 is close by. */
+  setBoat(index: number, level: number, pan: number) {
+    const boat = this.boats[index];
+    if (!this.context || !boat) return;
+    const now = this.context.currentTime;
+    boat.gain.gain.setTargetAtTime(0.42 * clamp(level, 0, 1), now, 0.3);
+    boat.pan.pan.setTargetAtTime(clamp(pan, -1, 1), now, 0.18);
+  }
+
+  /** Idle rumble of a jeep on the beach. */
   setEngine(level: number, pan = 0): void {
     if (!this.context || !this.engine) return;
     const now = this.context.currentTime;
@@ -263,6 +284,39 @@ export class PillboxAudio {
       case 'whistle':
         this.tone(at, 1.45, 'sine', 2050, 760, 0.085, pan, true);
         this.tone(at, 1.45, 'sine', 2080, 790, 0.03, pan, true);
+        break;
+      case 'step':
+        this.burst(at, 0.12, 0.27, 'lowpass', 550, 120, pan);
+        this.burst(at + 0.03, 0.08, 0.08, 'bandpass', 1600, 800, pan);
+        break;
+      case 'boots':
+        this.burst(at, 0.12, 0.24 * near, 'bandpass', 1200, 320, pan);
+        this.burst(at + 0.17, 0.14, 0.19 * near, 'highpass', 2200, 800, pan);
+        break;
+      case 'enemy':
+        this.burst(at, 0.075, 0.55 * near, 'bandpass', 2800, 620, pan);
+        this.tone(at, 0.13, 'triangle', 240, 65, 0.38 * near, pan);
+        this.burst(
+          at + 0.065,
+          0.25,
+          0.18 * near,
+          'lowpass',
+          1250,
+          360,
+          -pan * 0.6,
+        );
+        break;
+      case 'latch':
+        this.tone(at, 0.18, 'triangle', 540, 230, 0.25 * near, pan);
+        this.burst(at + 0.06, 0.35, 0.42 * near, 'lowpass', 1100, 150, pan);
+        break;
+      case 'bounce':
+        this.tone(at, 0.1, 'sine', 1230, 880, 0.22 * near, pan);
+        this.tone(at + 0.02, 0.14, 'triangle', 620, 510, 0.14 * near, pan);
+        break;
+      case 'stone':
+        this.burst(at, 0.06, 0.36 * near, 'highpass', 3800, 1900, pan);
+        this.burst(at + 0.045, 0.095, 0.22 * near, 'bandpass', 960, 450, pan);
         break;
       case 'ramp':
         this.tone(at, 0.22, 'square', 190, 70, 0.1 * near, pan);
@@ -402,6 +456,7 @@ export class PillboxAudio {
     this.engine?.pan.disconnect();
     this.ambient = null;
     this.engine = null;
+    this.boats.length = 0;
     this.noise = null;
     this.master?.disconnect();
     this.output?.disconnect();
@@ -524,6 +579,20 @@ export class PillboxAudio {
     chug.start();
     this.loops.push(chug);
     this.engine = { gain, pan };
+    for (const hz of [38, 43]) {
+      const gain = context.createGain(),
+        pan = context.createStereoPanner();
+      gain.gain.value = 0;
+      const motor = context.createOscillator();
+      motor.type = 'sawtooth';
+      motor.frequency.value = hz;
+      const exhaust = context.createBiquadFilter();
+      exhaust.frequency.value = 165;
+      motor.connect(exhaust).connect(gain).connect(pan).connect(ambient);
+      motor.start();
+      this.loops.push(motor);
+      this.boats.push({ gain, pan });
+    }
 
     // The wider battle: scattered far-off shellfire and machine guns.
     this.distantTimer = setInterval(() => {

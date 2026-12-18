@@ -4,6 +4,14 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Infantry, PillboxBattle } from './types';
 
+// Same offshore fade and wave phases as the coastal water shader.
+function swell(x: number, z: number, t: number) {
+  return (
+    THREE.MathUtils.smoothstep(-z, 134, 190) *
+    (0.36 * Math.sin(x * 0.022 + z * 0.084 - Math.sqrt(9.81 * 0.087) * t) +
+      0.17 * Math.sin(z * 0.138 - x * 0.115 - Math.sqrt(9.81 * 0.18) * t))
+  );
+}
 /** Render-only seated passengers reuse the detailed infantry rig and leave no combat targets. */
 export function embarkedInfantry(battle: PillboxBattle): Infantry[] {
   return battle.landingCraft.flatMap((craft) =>
@@ -336,13 +344,12 @@ export class LandingCraftRenderer {
       if (c.phase === 'gone') continue;
       const v = this.craft.get(c.id) ?? this.create(c.id);
       const afloat = c.phase === 'approach' || c.phase === 'withdrawing';
-      v.root.position.set(
-        c.x,
-        afloat ? Math.sin(battle.time * 1.2 + c.id) * 0.08 : 0,
-        c.z,
-      );
+      v.root.position.set(c.x, afloat ? swell(c.x, c.z, battle.time) : 0, c.z);
+      v.root.rotation.y = c.heading;
       v.root.rotation.z = afloat
-        ? Math.sin(battle.time * 0.8 + c.id) * 0.012
+        ? (swell(c.x + 2, c.z, battle.time) -
+            swell(c.x - 2, c.z, battle.time)) /
+          4
         : 0;
       v.root.userData.targetable = c.phase !== 'withdrawing';
       v.ramp.userData.targetable = c.rampHealth > 0;
@@ -350,10 +357,11 @@ export class LandingCraftRenderer {
       v.passengers.count = Math.min(6, Math.max(0, c.passengers));
       v.ramp.rotation.x = c.ramp * RAMP_ANGLE + (c.jamTimer > 0 ? 0.12 : 0);
       v.gunner.rotation.y = Math.sin(battle.time * 0.8 + c.id) * 0.12;
-      v.wake.position.set(c.x, 0.1, c.z - 17);
+      v.wake.position.set(c.x - 17 * Math.sin(c.heading), 0.1, c.z - 17);
+      v.wake.rotation.set(-Math.PI / 2, c.heading, 0, 'YXZ');
       const material = v.wake.material as THREE.ShaderMaterial;
       material.uniforms.time.value = battle.time;
-      material.uniforms.strength.value = afloat ? 0.26 : 0;
+      material.uniforms.strength.value = 0.34 * c.wake;
     }
   }
   pick(raycaster: THREE.Raycaster): { x: number; z: number } | null {
